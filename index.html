@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="theme-color" content="#04060b">
+<title>裂廊 3D · 白盒</title>
+<link rel="stylesheet" href="css/style.062728e5.css">
+</head>
+<body>
+<canvas id="gl"></canvas>
+
+<!-- HUD -->
+<div id="hud">
+  <div class="top">
+    <div class="zone"><b id="zoneName">第一关</b><span id="zoneTime">0s</span></div>
+    <div class="hpbar"><i id="hpFill"></i><span id="hpText">500/500</span></div>
+    <div class="stats">
+      <span>伤 <b id="stDmg">30</b></span>
+      <span>速 <b id="stFr">4.0</b></span>
+      <span>甲 <b id="stArmor">0</b></span>
+      <span>回 <b id="stRegen">12</b></span>
+      <span class="gold">金 <b id="stGold">0</b></span>
+      <span class="dia">钻 <b id="stDiamond">0</b></span>
+      <span class="dice">骰 <b id="stDice">2</b></span>
+    </div>
+    <div class="prog"><i id="progFill"></i></div>
+    <div id="bossBar" class="bossbar hidden"><b id="bossName"></b><div><i id="bossFill"></i></div></div>
+  </div>
+  <div id="gateBanner" class="hidden"></div>
+  <div id="holyBtn" class="hidden">圣洁 E</div>
+  <div id="rerollBtn" class="hidden">重随门 (骰 0)</div>
+  <div id="hint">拖动屏幕左右移动 · 自动射击 · E 放圣洁</div>
+</div>
+
+<div id="toast"></div>
+
+<!-- 大厅（独立界面） -->
+<div id="lobby" class="hidden">
+  <div class="lb-top">
+    <div class="lb-profile" id="lbProfile">
+      <div class="lb-avatar" id="lbAvatar">🗡️</div>
+      <div class="lb-pinfo">
+        <div class="lb-name" id="lbName">逐罪者</div>
+        <div class="lb-psub">点击查看 / 编辑角色</div>
+      </div>
+    </div>
+    <div class="lb-cur">
+      <span>金币 <b id="lbGold">0</b></span>
+      <span>钻石 <b id="lbDia">0</b></span>
+    </div>
+  </div>
+  <div class="lb-banner hidden" id="lbBanner"></div>
+  <div class="lb-view" id="lbView"></div>
+  <div class="lb-nav" id="lbNav">
+    <button data-tab="home" class="on"><i>🏠</i><span>主界面</span></button>
+    <button data-tab="adventure"><i>🗺️</i><span>选择关卡</span></button>
+    <button data-tab="weapons"><i>🔫</i><span>选择武器</span></button>
+    <button data-tab="gacha"><i>🎁</i><span>抽取武器</span></button>
+    <button data-tab="profile"><i>👤</i><span>角色</span></button>
+  </div>
+</div>
+
+<!-- 结算界面 -->
+<div id="result" class="hidden"></div>
+
+<!-- 暂停等覆盖层 -->
+<div id="overlay" class="hidden"><div id="overlayBox"></div></div>
+
+<!-- 调参面板 -->
+<div id="tuner" class="hidden">
+  <div class="tuner-head"><b>⚙ 数值调参</b><button id="tunerClose">关闭</button></div>
+  <div class="tuner-body">
+    <div class="row"><label>武器伤害倍率</label><input id="t_wdmg" type="number" step="0.05"></div>
+    <div class="row"><label>武器射速倍率</label><input id="t_wfr" type="number" step="0.05"></div>
+    <div class="row"><label>最大生命</label><input id="t_hp" type="number" step="10"></div>
+    <div class="row"><label>基础护甲</label><input id="t_armor" type="number" step="2"></div>
+    <div class="row"><label>回复/3s</label><input id="t_regen" type="number" step="1"></div>
+    <div class="row"><label>敌人 HP 倍率</label><input id="t_enemyhp" type="number" step="0.05"></div>
+    <div class="row"><label>刷怪速度倍率</label><input id="t_spawn" type="number" step="0.1"></div>
+    <div class="row"><label>门间隔(秒)</label><input id="t_gate" type="number" step="1"></div>
+    <div class="row"><label>关卡时长倍率</label><input id="t_duration" type="number" step="0.1"></div>
+    <div class="row"><label>金币倍率</label><input id="t_gold" type="number" step="0.1"></div>
+    <div class="row"><label>游戏速度</label><input id="t_speed" type="number" step="0.25" min="0.25" max="4"></div>
+    <div class="row check"><label><input id="t_god" type="checkbox"> 无敌</label><label><input id="t_onehit" type="checkbox"> 秒杀</label></div>
+    <div class="btns"><button id="tunerApply">应用</button><button id="tunerReset">恢复默认</button><button id="tunerExport">导出数值</button></div>
+    <textarea id="tunerJSON" placeholder="导出的 JSON 会出现在这里；粘贴后点导入可覆盖"></textarea>
+    <div class="btns"><button id="tunerImport">导入</button><button id="tunerCopy">复制</button></div>
+    <p class="hint">改动写入 localStorage，刷新仍在。</p>
+  </div>
+</div>
+
+<div id="boot">加载中…</div>
+<script src="js/data.2df3e67d.js"></script>
+<script type="module" src="js/game.95deb244.js"></script>
+</body>
+</html>
