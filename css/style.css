@@ -125,3 +125,47 @@ html,body{width:100%;height:100%;overflow:hidden;background:#04060b;color:#e8f2f
 .wup button{width:86px;font-size:12px;padding:8px 4px;flex:none}
 .wup button.max{opacity:.4}
 .upg button{width:82px;flex:none}
+
+/* ---------- 品阶色 ---------- */
+.g0{color:#e8eefc} .g1{color:#4fa8ff} .g2{color:#b06bff} .g3{color:#ff9f43} .g4{color:#ff4d5a} .g5{color:#ffd36b} .g6{color:#d4af37}
+.gchip{display:inline-block;padding:1px 7px;border-radius:8px;font-size:11px;font-weight:700;border:1px solid currentColor;vertical-align:middle;margin-left:4px}
+.gchip.g0{background:rgba(232,238,252,.12)} .gchip.g1{background:rgba(79,168,255,.14)} .gchip.g2{background:rgba(176,107,255,.16)}
+.gchip.g3{background:rgba(255,159,67,.16)} .gchip.g4{background:rgba(255,77,90,.16)}
+.gchip.g5{color:#0a0f18;background:linear-gradient(90deg,#ff5d6c,#ffb84d,#ffe066,#7dffb0,#67e8ff,#b06bff);border-color:#fff}
+.gchip.g6{color:#1c1405;background:linear-gradient(90deg,#8a6a1f,#d4af37,#ffe9a3,#d4af37);border-color:#ffe9a3}
+.gchip.unowned{color:#6f86a8;border-color:rgba(120,170,240,.25);background:transparent}
+.gtext{font-weight:800}
+.stats .dia b{color:#67e8ff}
+
+/* ---------- 大厅：货币 / 下一关 ---------- */
+.lobby-cur{display:flex;justify-content:space-around;gap:6px;padding:8px 6px;margin-top:8px;border-radius:10px;background:rgba(103,232,255,.06);border:1px solid rgba(120,170,240,.18);font-size:13px;flex-wrap:wrap}
+.lobby-cur b{font-size:15px}
+.lobby-next{margin-top:10px;padding:10px 12px;border-radius:12px;background:linear-gradient(120deg,rgba(47,123,255,.16),rgba(103,232,255,.06));border:1px solid rgba(103,232,255,.3)}
+.lobby-next.hard{background:linear-gradient(120deg,rgba(255,77,90,.18),rgba(255,159,67,.08));border-color:rgba(255,120,110,.55)}
+.ln-l{font-size:11px;color:#8fa3c8;letter-spacing:2px}
+.ln-m{font-size:22px;font-weight:800;color:#eaf6ff;margin-top:2px}
+.ln-s{font-size:12px;color:#9fb6d8;margin-top:3px}
+.tag-hard{display:inline-block;font-size:11px;padding:2px 8px;border-radius:8px;background:rgba(255,77,90,.22);border:1px solid rgba(255,120,110,.6);color:#ffb3ad;vertical-align:middle;margin-left:6px}
+
+/* ---------- 武器列表 ---------- */
+.wrow{display:flex;align-items:center;gap:8px;padding:8px 8px;border-radius:10px;border:1px solid rgba(120,170,240,.16);margin-top:6px;background:rgba(255,255,255,.02)}
+.wrow.eqp{border-color:rgba(103,232,255,.5);background:rgba(103,232,255,.06)}
+.wname{font-size:14px;font-weight:700;color:#e8f2ff}
+.wdesc{font-size:11px;color:#8fa3c8;margin-top:2px;line-height:1.45}
+.winfo{flex:1;min-width:0}
+.wbtns{display:flex;flex-direction:column;gap:5px;flex:none;width:96px}
+.wbtns .btn{width:100%;padding:7px 4px;font-size:11px}
+.wbtns .btn.primary{color:#04121f}
+
+/* ---------- 抽奖 ---------- */
+.gacha-box{margin-top:6px;padding:10px;border-radius:12px;border:1px solid rgba(120,170,240,.2);background:rgba(255,255,255,.02)}
+.rates{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-bottom:8px}
+.rate{display:flex;justify-content:space-between;align-items:baseline;font-size:12px;padding:4px 7px;border-radius:8px;background:rgba(0,0,0,.25);border:1px solid rgba(120,170,240,.12)}
+.rate b{font-size:12px}
+.pulls{display:grid;grid-template-columns:repeat(2,1fr);gap:8px;margin-top:10px}
+.pull{padding:9px;border-radius:10px;border:1px solid rgba(120,170,240,.25);background:rgba(255,255,255,.03);text-align:center}
+.pull.dup{opacity:.55}
+.pull-g{font-size:11px;letter-spacing:2px;font-weight:800}
+.pull-n{font-size:14px;font-weight:700;color:#eaf6ff;margin-top:2px}
+.pull-s{font-size:11px;color:#9fb6d8;margin-top:2px}
+.btn.big{font-size:17px;padding:14px 10px}

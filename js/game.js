@@ -30,17 +30,46 @@ function deepMerge(base, over) {
 
 const DEFAULT = deepClone(KD);
 const KEY_OV = 'rift3d_overrides_v1';
-const KEY_META = 'rift3d_meta_v1';
+const KEY_SAVE = (KD.meta && KD.meta.storageKey) || 'rift3d_save_v2';
 let OVER = {};
 try { OVER = JSON.parse(localStorage.getItem(KEY_OV) || '{}') || {}; } catch (e) {}
 let cfg = deepMerge(deepClone(DEFAULT), OVER);
 cfg.tune = Object.assign({}, cfg.tuneDefaults, cfg.tune || {});
 
-/* ---------------- 局外存档 ---------------- */
-let META = { ember: 0, teeth: 0, levels: {}, runs: 0, bestZone: 0, bestKills: 0 };
-try { META = Object.assign(META, JSON.parse(localStorage.getItem(KEY_META) || '{}')); } catch (e) {}
-META.levels = META.levels || {};
-const saveMeta = () => { try { localStorage.setItem(KEY_META, JSON.stringify(META)); } catch (e) {} };
+/* ---------------- 存档（金币 / 钻石 / 武器收藏 / 关卡进度） ---------------- */
+const SAVE_DEFAULT = {
+  gold: (KD.save && KD.save.startGold) || 0,
+  diamonds: (KD.save && KD.save.startDiamonds) || 0,
+  cleared: 0,                                  // 已通关数（最高通关关卡）
+  weapons: { [(KD.save && KD.save.starterWeapon) || 'pistol']: (KD.save && KD.save.starterGrade) || 0 },
+  equipped: (KD.save && KD.save.starterWeapon) || 'pistol'
+};
+let SAVE = deepClone(SAVE_DEFAULT);
+try {
+  const raw = JSON.parse(localStorage.getItem(KEY_SAVE) || 'null');
+  if (raw && typeof raw === 'object') {
+    SAVE = Object.assign(SAVE, raw);
+    SAVE.weapons = Object.assign({}, raw.weapons || {});
+    if (!SAVE.weapons[SAVE.equipped]) {
+      const first = Object.keys(SAVE.weapons)[0];
+      if (first) SAVE.equipped = first;
+      else { SAVE.weapons[SAVE.equipped] = 0; }
+    }
+  }
+} catch (e) {}
+const saveGame = () => { try { localStorage.setItem(KEY_SAVE, JSON.stringify(SAVE)); } catch (e) {} };
+
+const GRADE_NAMES = (KD.grades && KD.grades.names) || ['白色', '蓝色', '紫色', '橙色', '红色', '七彩', '暗金'];
+const GRADE_COLORS = (KD.grades && KD.grades.colors) || ['#e8eefc', '#4fa8ff', '#b06bff', '#ff9f43', '#ff4d5a', '#ffd36b', '#d4af37'];
+const gradeClass = g => 'g' + clamp(g | 0, 0, 6);
+const CN = ['零','一','二','三','四','五','六','七','八','九'];
+function cnNum(n) {
+  if (n <= 10) return n === 10 ? '十' : CN[n];
+  if (n < 20) return '十' + CN[n - 10];
+  if (n < 100) return CN[Math.floor(n / 10)] + '十' + (n % 10 ? CN[n % 10] : '');
+  return String(n);
+}
+const levelName = n => '第' + cnNum(n) + '关';
 
 /* ---------------- Three 初始化 ---------------- */
 const canvas = $('gl');
@@ -145,13 +174,16 @@ function syncGun(s) {
     m.position.set(gunRefs.sides.length === 0 ? -0.62 : 0.68, 1.25, -0.85);
     playerGroup.add(m); gunRefs.sides.push(m);
   }
-  const k = clamp((s.dmg - 30) / 90, 0, 1);
-  gunRefs.main.scale.z = 1 + k * 1.7;
-  gunRefs.main.material.emissiveIntensity = 0.4 + k * 1.3;
-  gunRefs.main.material.color.setRGB(0.87 + k * 0.13, 0.95, 1.0);
+  const g = clamp(s.weaponGrade || 0, 0, 6);
+  const col = s.weaponColor !== undefined ? s.weaponColor : 0xdff2ff;
+  gunRefs.main.material.color.setHex(col);
+  gunRefs.main.material.emissive.setHex(col);
+  gunRefs.main.material.emissiveIntensity = 0.35 + g * 0.13;
+  gunRefs.main.scale.z = 1 + g * 0.14;
+  gunRefs.sides.forEach(m => { m.material.color.setHex(col); m.material.emissive.setHex(col); });
 }
 
-/* ---------------- 武器/子弹/特效池 ---------------- */
+/* ---------------- 武器/子弹/投射物/特效 池 ---------------- */
 const bulletGeo = new THREE.BoxGeometry(0.22, 0.22, 1.1);
 const bulletMat = new THREE.MeshBasicMaterial({ color: 0xbfe8ff });
 const holyBulletMat = new THREE.MeshBasicMaterial({ color: 0xffe6a8 });
@@ -159,32 +191,35 @@ const projGeo = new THREE.SphereGeometry(0.36, 8, 8);
 const projMat = new THREE.MeshBasicMaterial({ color: 0xff9f6b });
 const bossProjMat = new THREE.MeshBasicMaterial({ color: 0xff7bd0 });
 const partGeo = new THREE.BoxGeometry(0.18, 0.18, 0.18);
+const weaponMats = {};
+(cfg.weapons || []).forEach(w => { weaponMats[w.id] = new THREE.MeshBasicMaterial({ color: w.color }); });
 
 /* ---------------- 状态 ---------------- */
 const G = {
-  state: 'title',          // title | run | dead
+  state: 'title',          // title(大厅) | run | dead
   overlayOpen: false,
   time: 0, frame: 0, errors: [],
-  zone: 0, zoneTime: 0, zoneLimit: 0,
+  level: 1, zone: 0,       // level=第几关(1起)；zone=主题索引=(level-1)%5
+  zoneTime: 0, zoneLimit: 0,
   boss: null, bossSpawned: false,
   enemies: [], bullets: [], projectiles: [], gates: [], parts: [], texts: [],
-  bulletsFired: 0, kills: 0, gold: 0, goldEarned: 0, dice: 0, scrolls: 0,
-  mods: { meta: [], gate: [], items: [], carried: [], stage: [] },
-  stageRunes: [], carriedRunes: [], banned: [],
+  kills: 0, gold: 0, diamonds: 0, dice: 0,
+  mods: { gate: [], items: [], stage: [] },
+  stageRunes: [],
   player: { x: 0, hp: 500, iframes: 0, fireTimer: 0, regenTimer: 0, invuln: 0 },
   targetX: 0, dragging: false,
   stats: null, agg: null,
   gateTimer: 0, gateCount: 0, activeGate: null,
   holyCd: 0, holyBuff: 0, blood: 0,
-  endless: false, cycle: 0,
-  runTime: 0, bossesKilled: 0, seenZones: 0,
-  deathStats: null,
-  shopStock: [],
-  weaponLevels: {},
+  runTime: 0, bossesKilled: 0,
+  lastClear: null,
   tunerOpen: false,
-  mode: 'normal',
-  shake: 0, flash: 0
+  shake: 0, flash: 0,
+  echoIdx: 0
 };
+G.echoes = [];
+window.__GAME__ = G;
+
 window.__GAME__ = G;
 
 /* ---------------- 属性聚合 ---------------- */
@@ -197,6 +232,12 @@ const ACC_NUM = ['dmgFlat','dmgPct','frPct','armor','armorPct','regen','hpFlat',
 const ACC_MULT = ['holyCdMult'];
 const ACC_BOOL = ['aura','portal','weightIgnoresMove','dotImmune','ccImmune','gemDouble','execute'];
 const ACC_MAX = ['pierce','burst','side'];
+
+function equippedWeapon() {
+  const def = cfg.weapons.find(w => w.id === SAVE.equipped) || cfg.weapons[0];
+  const grade = clamp((SAVE.weapons && SAVE.weapons[def.id]) | 0, 0, 6);
+  return { def, grade };
+}
 
 function recompute() {
   const b = cfg.player;
@@ -213,15 +254,20 @@ function recompute() {
       } else if (typeof v === 'boolean') agg[k] = agg[k] || v;
     }
   };
-  ['meta','gate','items','carried','stage'].forEach(m => G.mods[m].forEach(md => apply(md.fx)));
-  const teethHp = META.teeth * cfg.metaProg.teethHp;
-  const hpMax = Math.max(50, b.hp + agg.hpFlat + teethHp);
+  ['gate', 'items', 'stage'].forEach(m => (G.mods[m] || []).forEach(md => apply(md.fx)));
+
+  const w = equippedWeapon();
+  const gm = cfg.grades.mult[w.grade] || 1;
+  const weaponDmg = w.def.dmg * gm * (cfg.tune.weaponDmgMult || 1);
+  const weaponFr = w.def.fr * (cfg.tune.weaponFrMult || 1);
+
+  const hpMax = Math.max(50, b.hp + agg.hpFlat);
   let armor = (b.armor + agg.armor) * (1 + agg.armorPct);
   const weight = agg.weight;
   const wPen = weight >= 0 ? Math.min(0.45, weight * 0.006) : Math.max(-0.2, weight * 0.006);
   const movePen = agg.weightIgnoresMove ? 1 : (weight >= 0 ? (1 - Math.min(0.4, weight * 0.004)) : 1);
-  let dmg = (b.dmg + agg.dmgFlat + (agg.dmgPerGold > 0 ? Math.floor(G.goldEarned / agg.dmgPerGold) : 0)) * (1 + agg.dmgPct);
-  let fr = b.fr * (1 + agg.frPct) * (1 - wPen);
+  let dmg = (weaponDmg + agg.dmgFlat) * (1 + agg.dmgPct);
+  let fr = weaponFr * (1 + agg.frPct) * (1 - wPen);
   if (G.blood > 0) fr *= 1 + agg.bloodFr;
   if (G.holyBuff > 0) fr *= 1 + agg.holyBuffFr;
   if (agg.frOsc > 0) {
@@ -233,7 +279,9 @@ function recompute() {
   G.stats = {
     hpMax, armor, regen: b.regen + agg.regen, dmg, fr,
     move: b.moveSpeed * (1 + agg.movePct) * movePen,
-    pierce: agg.pierce, burst: agg.burst, side: agg.side, frontDmg: agg.frontDmg,
+    pierce: (w.def.pierce || 0) + agg.pierce, burst: agg.burst, side: agg.side, frontDmg: agg.frontDmg,
+    pellets: w.def.pellets || 1, spread: w.def.spread || 0,
+    weaponColor: w.def.color, weaponGrade: w.grade, weaponId: w.def.id, weaponName: w.def.name,
     silverEvery: agg.silverEvery, silverDmg: agg.silverDmg, silverPierce: agg.silverPierce,
     healOnKill: agg.healOnKill, echoPct: agg.echoPct, echoDelay: agg.echoDelay * (agg.echoDelayMult || 1),
     burnDmg: agg.burnDmg, burnTicks: agg.burnTicks, burnInterval: agg.burnInterval,
@@ -244,99 +292,59 @@ function recompute() {
       laser: agg.holyLaserDmg },
     holyCdMult: agg.holyCdMult,
     aura: agg.aura, portal: agg.portal, shadow: agg.shadow, damocles: agg.damocles,
-    bulletSpeedPct: agg.bulletSpeedPct, revive: agg.revive, gemDouble: agg.gemDouble, dotImmune: agg.dotImmune,
+    bulletSpeedPct: agg.bulletSpeedPct, gemDouble: agg.gemDouble, dotImmune: agg.dotImmune,
     enemyHpPct: agg.enemyHpPct, goldPct: agg.goldPct, weight
   };
   if (G.player.hp > hpMax) G.player.hp = hpMax;
 }
 
-/* ---------------- 运行流程 ---------------- */
-function startRun(mode) {
+/* ---------------- 运行流程（第 N 关） ---------------- */
+function theme() { return cfg.zones[(G.level - 1) % cfg.zones.length]; }
+function isMilestone(level) { return level % (cfg.levels.milestone || 5) === 0; }
+function levelMul(level) { return isMilestone(level) ? (cfg.levels.hardBonus || 1.2) : 1; }
+function levelDmgMul() { return Math.pow(cfg.levels.dmgPerLevel || 1.1, G.level - 1) * levelMul(G.level); }
+function zoneThreat() {
+  const cyc = Math.pow(cfg.levels.threatPerLevel, G.level - 1);
+  return cyc * levelMul(G.level) * cfg.tune.enemyHpMult * (1 + (G.stats ? G.stats.enemyHpPct : 0));
+}
+function bossHpFor(level) {
+  return cfg.levels.bossHpBase * Math.pow(cfg.levels.bossHpPerLevel, level - 1) * levelMul(level) * cfg.tune.enemyHpMult * (1 + (G.stats ? G.stats.enemyHpPct : 0));
+}
+
+function startLevel(level) {
+  level = Math.max(1, level | 0);
+  hideOverlay();
   G.state = 'run';
-  G.mode = mode || 'normal';
-  G.endless = false; G.cycle = 0;
-  G.zone = 0; G.zoneTime = 0; G.gateTimer = 0; G.gateCount = 0;
-  G.kills = 0; G.gold = 0; G.goldEarned = 0; G.scrolls = 0; G.bossesKilled = 0;
+  G.level = level;
+  G.zone = (level - 1) % cfg.zones.length;
+  G.zoneTime = 0;
+  G.zoneLimit = cfg.levels.durationCycle[(level - 1) % cfg.levels.durationCycle.length] * cfg.tune.durationMult;
+  G.gateTimer = 0; G.gateCount = 0; G.spawnTimer = 0.6;
+  G.kills = 0; G.gold = 0;
+  G.banned = [];
+  G.dice = cfg.gate.diceStart;
   G.enemies.forEach(e => removeEnemy(e)); G.enemies = [];
-  G.bullets.forEach(b => { b.mesh.visible = false; }); G.bullets = [];
-  G.projectiles.forEach(p => { p.mesh.visible = false; }); G.projectiles = [];
+  G.bullets.forEach(b => { b.active = false; b.mesh.visible = false; });
+  G.projectiles.forEach(p => { p.active = false; p.mesh.visible = false; });
   if (G.activeGate) removeGate(G.activeGate);
   G.activeGate = null;
   G.parts.forEach(p => scene.remove(p.mesh)); G.parts = [];
-  G.mods = { meta: [], gate: [], items: [], carried: [], stage: [] };
-  G.stageRunes = []; G.carriedRunes = [];
-  G.banned = [];
-  G.weaponLevels = {}; G.ownedItems = {};
-  G.player = { x: 0, hp: 1, iframes: 0, fireTimer: 0, regenTimer: 0, invuln: 0 };
-  G.player.hp = cfg.player.hp;
+  G.echoes = [];
+  G.mods = { gate: [], items: [], stage: [] };
+  G.stageRunes = [];
+  G.player = { x: 0, iframes: 0, fireTimer: 0, regenTimer: 0, invuln: 0, hp: 1 };
   G.holyCd = 0; G.holyBuff = 0; G.blood = 0;
   G.boss = null; G.bossSpawned = false;
-  G.runTime = 0; G.seenZones = 0;
+  G.runTime = 0; G.bossesKilled = 0;
   G.dragging = false; G.targetX = 0;
-
-  // 局外：已购升级
-  cfg.metaProg.upgrades.forEach(u => {
-    const lv = META.levels[u.id] || 0;
-    for (let i = 0; i < lv; i++) G.mods.meta.push({ fx: u.fx, name: u.name });
-  });
-  recompute();
-  G.dice = cfg.gate.diceStart + (G.agg.dice || 0);
-  G.gold = G.agg.startGold || 0;
-  // Ban 符文
-  const banN = G.agg.ban || 0;
-  if (banN > 0) {
-    const pool = cfg.runes.slice();
-    for (let i = 0; i < banN && pool.length; i++) {
-      const idx = Math.floor(Math.random() * pool.length);
-      G.banned.push(pool[idx].id); pool.splice(idx, 1);
-    }
-  }
-  // 起手符文
-  const sr = G.agg.startRune || 0;
-  for (let i = 0; i < sr; i++) {
-    const pool = cfg.runes.filter(r => G.banned.indexOf(r.id) < 0);
-    if (pool.length) {
-      const r = pick(pool);
-      G.mods.carried.push({ id: r.id, name: r.name, fx: r.fx, desc: r.desc });
-      G.carriedRunes.push(r.name);
-    }
-  }
-  let startZone = 0;
-  if (G.mode === 'descent') {
-    startZone = 2;
-    const pool2 = cfg.runes.filter(r => G.banned.indexOf(r.id) < 0);
-    if (pool2.length) {
-      const r = pick(pool2);
-      G.mods.carried.push({ id: r.id, name: r.name, fx: r.fx, desc: r.desc });
-      G.carriedRunes.push(r.name);
-    }
-  }
-  G.settled = false;
   recompute();
   G.player.hp = G.stats.hpMax;
-  setZone(startZone);
-  hideOverlay();
-}
-
-function setZone(i) {
-  G.zone = i; G.seenZones = Math.max(G.seenZones, i + 1);
-  const z = cfg.zones[i];
-  G.zoneLimit = z.duration * cfg.tune.durationMult;
-  G.zoneTime = 0; G.spawnTimer = 0.6; G.gateTimer = 0;
-  G.boss = null; G.bossSpawned = false;
-  if (G.activeGate) { removeGate(G.activeGate); G.activeGate = null; }
-  G.mods.stage = []; G.stageRunes = [];
-  recompute();
-  G.player.hp = Math.min(G.player.hp, G.stats.hpMax);
   updateHud(true);
 }
 
-function modeHpMul() { return G.mode === 'descent' ? 1.2 : 1; }
-function modeGoldMul() { return G.mode === 'descent' ? 1.3 : 1; }
-function zoneThreat() {
-  const z = cfg.zones[G.zone];
-  const cyc = G.endless ? Math.pow(cfg.endless.hpScale, G.cycle) : 1;
-  return z.threat * cyc * cfg.tune.enemyHpMult * modeHpMul();
+function settleRunGold() {
+  if (G.gold > 0) { SAVE.gold += G.gold; G.gold = 0; }
+  saveGame();
 }
 
 /* ---------------- 敌人 ---------------- */
@@ -404,8 +412,8 @@ function killEnemy(e) {
   }
   e.dead = true; G.kills++;
   const p = enemyPos(e);
-  let gold = e.gold * (1 + G.stats.goldPct) * cfg.tune.goldMult * modeGoldMul();
-  G.gold += gold; G.goldEarned += gold;
+  let gold = e.gold * (1 + (G.stats.goldPct || 0)) * cfg.tune.goldMult;
+  G.gold += gold;
   if (G.stats.healOnKill > 0) G.player.hp = Math.min(G.stats.hpMax, G.player.hp + G.stats.healOnKill);
   if (G.stats.bloodFr > 0 && p && dist2(p.x, p.z, G.player.x, cfg.player.z) < 10) G.blood = G.stats.bloodDur || 4;
   if (e.type.behavior === 'exploder' && p) {
@@ -462,8 +470,9 @@ function fireBullet(x, z, dmg, pierce, opts) {
   mesh.active = true; mesh.mesh.visible = true;
   mesh.mesh.position.set(x, 1.35, z);
   mesh.mesh.scale.set(opts.width || 1, 1, 1);
-  mesh.mesh.material = opts.holy ? holyBulletMat : bulletMat;
+  mesh.mesh.material = opts.holy ? holyBulletMat : (opts.mat || bulletMat);
   mesh.dmg = dmg; mesh.pierce = pierce; mesh.hit = []; mesh.hitBoss = false; mesh.holy = !!opts.holy;
+  mesh.vx = opts.vx || 0;
   mesh.prevZ = z; mesh.z = z;
   mesh.speed = 80 * (1 + (G.stats.bulletSpeedPct || 0));
 }
@@ -475,15 +484,22 @@ function fire() {
   let dmg = s.dmg, pierce = s.pierce;
   let silver = false;
   if (s.silverEvery > 0 && G.player.shotIndex % s.silverEvery === 0) { dmg += s.silverDmg; pierce += s.silverPierce; silver = true; }
-  const x = s.portal ? rnd(-5, 5) : G.player.x;
-  fireBullet(x, z, dmg, pierce, { width: silver ? 2 : 1 });
-  for (let i = 1; i <= s.burst; i++) fireBullet(x + rnd(-0.15, 0.15), z - i * 0.4, dmg, pierce, {});
+  const baseX = s.portal ? rnd(-5, 5) : G.player.x;
+  const mat = silver ? null : weaponMats[s.weaponId];
+  const speed = 80 * (1 + (s.bulletSpeedPct || 0));
+  const pellets = Math.max(1, s.pellets || 1), spread = s.spread || 0;
+  for (let i = 0; i < pellets; i++) {
+    const off = pellets > 1 ? (i - (pellets - 1) / 2) : 0;
+    const ang = off * spread;
+    fireBullet(baseX + off * 0.16, z, dmg, pierce, { vx: Math.sin(ang) * speed, mat, width: silver ? 2 : (pellets > 1 ? 0.8 : 1) });
+  }
+  for (let i = 1; i <= s.burst; i++) fireBullet(baseX + rnd(-0.15, 0.15), z - i * 0.4, dmg, pierce, { mat });
   for (let i = 1; i <= s.side; i++) {
     const off = 0.9 + i * 0.5;
-    fireBullet(clamp(G.player.x - off, -5.6, 5.6), z + 0.3, dmg * 0.5, Math.max(0, pierce - 1), {});
-    fireBullet(clamp(G.player.x + off, -5.6, 5.6), z + 0.3, dmg * 0.5, Math.max(0, pierce - 1), {});
+    fireBullet(clamp(G.player.x - off, -5.6, 5.6), z + 0.3, dmg * 0.5, Math.max(0, pierce - 1), { mat });
+    fireBullet(clamp(G.player.x + off, -5.6, 5.6), z + 0.3, dmg * 0.5, Math.max(0, pierce - 1), { mat });
   }
-  if (s.shadow > 0) fireBullet(-G.player.x, z, dmg * s.shadow, 0, {});
+  if (s.shadow > 0) fireBullet(-baseX, z, dmg * s.shadow, 0, { mat });
 }
 
 /* ---------------- 门（3D 实体二选一） ---------------- */
@@ -524,7 +540,8 @@ function buildGateOptions(kind) {
     return [Object.assign({ kind: 'stat' }, pool[0]), Object.assign({ kind: 'stat' }, pool[1])];
   }
   const z = cfg.zones[G.zone];
-  const pool = cfg.runes.filter(r => z.pool.indexOf(r.pool) >= 0 && G.banned.indexOf(r.id) < 0);
+  const banned = G.banned || [];
+  const pool = cfg.runes.filter(r => z.pool.indexOf(r.pool) >= 0 && banned.indexOf(r.id) < 0);
   const shuffled = pool.slice().sort(() => Math.random() - 0.5);
   return [Object.assign({ kind: 'rune' }, shuffled[0]), Object.assign({ kind: 'rune' }, shuffled[1])].filter(o => o && o.name);
 }
@@ -623,9 +640,8 @@ function addToast(text, color) {
 
 /* ---------------- Boss ---------------- */
 function spawnBoss() {
-  const b = cfg.zones[G.zone].boss;
-  const scale = G.endless ? Math.pow(cfg.endless.hpScale, G.cycle) : 1;
-  const hpMax = b.hp * scale * cfg.tune.enemyHpMult * (1 + (G.stats ? G.stats.enemyHpPct : 0));
+  const b = theme().boss;
+  const hpMax = bossHpFor(G.level);
   const group = new THREE.Group();
   const body = new THREE.Mesh(new THREE.IcosahedronGeometry(3.4, 1),
     new THREE.MeshStandardMaterial({ color: 0xb06bff, emissive: 0x5b2a8f, emissiveIntensity: 0.6, roughness: 0.4, metalness: 0.4 }));
@@ -635,7 +651,7 @@ function spawnBoss() {
   ring.position.y = 4.2; ring.rotation.x = Math.PI / 2; group.add(ring);
   group.position.set(0, 0, -52);
   scene.add(group);
-  G.boss = { mesh: group, body, ring, name: b.name, hp: hpMax, hpMax, contact: b.contact,
+  G.boss = { mesh: group, body, ring, name: b.name, hp: hpMax, hpMax, contact: b.contact * levelDmgMul(),
     attackCd: b.attackCd, attackTimer: 2.0, patterns: b.patterns, pi: 0, phase: 0, sway: 0, x: 0, z: -52 };
   G.bossSpawned = true;
   addToast(b.name + ' 出现！', '#ff8f6b');
@@ -652,17 +668,18 @@ function updateBoss(dt) {
   b.attackTimer -= dt;
   if (b.attackTimer <= 0) {
     b.attackTimer = b.attackCd;
+    const mul = levelDmgMul();
     const p = b.patterns[b.pi % b.patterns.length]; b.pi++;
     if (p.kind === 'radial') {
       for (let i = 0; i < p.n; i++) {
         const a = (i / Math.max(1, p.n - 1) - 0.5) * 1.1;
-        spawnProjectile(b.x, 4.2, b.z + 2, Math.sin(a) * p.speed, p.speed, p.dmg, true);
+        spawnProjectile(b.x, 4.2, b.z + 2, Math.sin(a) * p.speed, p.speed, p.dmg * mul, true);
       }
     } else if (p.kind === 'aimed') {
       for (let i = 0; i < p.n; i++) {
         const dx = G.player.x - b.x + (i - (p.n - 1) / 2) * 0.7, dz = cfg.player.z - b.z;
         const L = Math.hypot(dx, dz) || 1;
-        spawnProjectile(b.x, 4.2, b.z + 2, dx / L * p.speed, dz / L * p.speed, p.dmg, true);
+        spawnProjectile(b.x, 4.2, b.z + 2, dx / L * p.speed, dz / L * p.speed, p.dmg * mul, true);
       }
     } else if (p.kind === 'summon') {
       for (let i = 0; i < p.n; i++) spawnEnemy(p.type, b.x + rnd(-2.5, 2.5), b.z + 4);
@@ -676,11 +693,11 @@ function bossDie() {
   scene.remove(b.mesh);
   b.mesh.traverse(o => { if (o.material) o.material.dispose(); });
   G.boss = null; G.bossSpawned = true;
-  G.gold += cfg.economy.bossGold * cfg.tune.goldMult * modeGoldMul();
-  G.goldEarned += cfg.economy.bossGold * cfg.tune.goldMult * modeGoldMul();
+  const bg = cfg.levels.bossGold * cfg.tune.goldMult;
+  G.gold += bg;
   G.bossesKilled++;
-  addToast('Boss 击破！+' + cfg.economy.bossGold + ' 金', '#ffd36b');
-  onZoneClear();
+  addToast('Boss 击破！+' + bg + ' 金', '#ffd36b');
+  clearLevel();
 }
 
 /* ---------------- 投射物 ---------------- */
@@ -708,225 +725,45 @@ function hurtPlayer(amount, isBoss) {
   G.shake = Math.min(0.5, 0.15 + dmg / 400);
   addToast('-' + Math.round(dmg), '#ff6b6b');
   G.flash = 0.35;
-  if (G.player.hp <= 0) {
-    if (G.stats.revive > 0) {
-      G.stats.revive--; G.player.hp = G.stats.hpMax * 0.5; G.player.iframes = 2;
-      addToast('念珠复活！', '#ffd36b');
-    } else die();
-  }
+  if (G.player.hp <= 0) die();
 }
 
 function die() {
   G.state = 'dead';
   G.player.hp = 0;
-  settleRun();
-  showDead();
+  const gained = G.gold;
+  settleRunGold();
+  G.deathGold = gained;
+  showFail();
 }
 
-function settleRun() {
-  if (G.settled) return;
-  G.settled = true;
-  const earned = G.seenZones * cfg.metaProg.emberPerZone
-    + Math.floor(G.kills / cfg.metaProg.emberPerKills)
-    + G.bossesKilled * cfg.metaProg.emberPerBoss;
-  const teeth = Math.floor(G.kills / cfg.metaProg.teethPerKills);
-  META.ember += earned;
-  META.teeth = Math.min(cfg.metaProg.teethCap, META.teeth + teeth);
-  META.runs++;
-  META.bestZone = Math.max(META.bestZone, G.seenZones);
-  META.bestKills = Math.max(META.bestKills, G.kills);
-  saveMeta();
-  G.deathStats = { earned, teeth, kills: G.kills, zone: G.seenZones, gold: Math.round(G.gold), time: Math.round(G.runTime) };
+/* ---------------- 通关 / 失败 / 回大厅 ---------------- */
+function clearLevel() {
+  const lv = G.level;
+  const milestone = isMilestone(lv);
+  const gems = milestone ? cfg.levels.diamondMilestone : cfg.levels.diamondNormal;
+  const gold = Math.round(G.gold);
+  SAVE.diamonds += gems;
+  SAVE.cleared = Math.max(SAVE.cleared, lv);
+  SAVE.gold += G.gold; G.gold = 0;
+  saveGame();
+  G.state = 'title';
+  G.player.hp = Math.max(G.player.hp, 1);
+  showOverlay(`<div class="ov-title" style="color:#ffd36b">${levelName(lv)} 通关！</div>
+    <div class="ov-sub">获得 <b style="color:#67e8ff">${gems} 钻石</b>${milestone ? '（5 的倍数关奖励）' : ''} · 本关金币 +${gold}<br>${milestone ? '本关为强化关：敌人强度 +20%' : ''}</div>
+    ${milestone ? `<div class="ov-note">抽奖概率已因通过 5 关而上调（当前累计 ${Math.min(cfg.gacha.maxStacks, Math.floor(SAVE.cleared / 5))} 层）</div>` : ''}
+    <div class="ov-row"><button class="btn primary" id="clear_hall">返回大厅</button></div>
+    <div class="ov-note">大厅里可用金币强化武器、用钻石抽武器</div>`);
+  $('clear_hall').onclick = () => { hideOverlay(); showLobby(); };
 }
 
-/* ---------------- 区域结算 ---------------- */
-function onZoneClear() {
-  G.boss = null;
-  showReward();
-}
-
-function showReward() {
-  showOverlay(`
-    <div class="ov-title">Boss 击破</div>
-    <div class="ov-sub">选择你的战利品</div>
-    <div class="ov-row">
-      <button class="btn primary" id="rw_pillage">掠夺<br><small>+120 金 + 随机宝石</small></button>
-      <button class="btn" id="rw_forgive">宽恕<br><small>+1 卷轴</small></button>
-    </div>
-    <div class="ov-note">卷轴集齐 5 张可解锁真结局（白盒暂未实现结局，只计数）</div>`);
-  $('rw_pillage').onclick = () => {
-    G.gold += 120; G.goldEarned += 120;
-    const gem = pick(cfg.gems);
-    G.mods.items.push({ fx: gem.fx, name: gem.name });
-    if (gem.heal) G.player.hp = Math.min(G.stats.hpMax, G.player.hp + G.stats.hpMax * gem.heal);
-    recompute();
-    afterReward();
-  };
-  $('rw_forgive').onclick = () => { G.scrolls += cfg.economy.scrollReward; afterReward(); };
-}
-
-function afterReward() {
-  if (G.endless) { showBoon(); return; }
-  if (G.stageRunes.length) { showCarry(); return; }
-  afterCarry();
-}
-
-function showCarry() {
-  const uniq = [];
-  G.stageRunes.forEach(r => { if (!uniq.find(u => u.id === r.id)) uniq.push(r); });
-  const cards = uniq.slice(0, 4).map((r, i) =>
-    `<div class="card" data-idx="${i}"><div class="cn">${r.name}</div><div class="cd">${r.desc || ''}</div></div>`).join('');
-  showOverlay(`<div class="ov-title">保留 1 枚符文</div>
-    <div class="ov-sub">本关符文会重置，选 1 枚带到后续关卡</div>${cards}
-    <div class="ov-row" style="margin-top:14px"><button class="btn" id="carry_skip">全部放弃</button></div>`);
-  document.querySelectorAll('#overlayBox .card').forEach(el => {
-    el.onclick = () => {
-      const r = uniq[+el.dataset.idx];
-      G.mods.carried.push({ id: r.id, name: r.name, fx: r.fx, desc: r.desc });
-      G.carriedRunes.push(r.name);
-      G.mods.stage = []; G.stageRunes = []; recompute();
-      afterCarry();
-    };
-  });
-  $('carry_skip').onclick = () => { G.mods.stage = []; G.stageRunes = []; recompute(); afterCarry(); };
-}
-
-function afterCarry() {
-  if (G.endless) { showBoon(); return; }
-  if (G.zone + 1 < cfg.zones.length) { showHall(); return; }
-  // 通关 Z5
-  G.endlessAvailable = true;
-  showWin();
-}
-
-function showBoon() {
-  const boons = cfg.endless.boons.slice().sort(() => Math.random() - 0.5).slice(0, 3);
-  const cards = boons.map((b, i) => `<div class="card" data-idx="${i}"><div class="cn">${b.name}</div><div class="cd">本局永久</div></div>`).join('');
-  showOverlay(`<div class="ov-title">深渊恩赐</div><div class="ov-sub">三选一</div>${cards}`);
-  document.querySelectorAll('#overlayBox .card').forEach(el => {
-    el.onclick = () => { const b = boons[+el.dataset.idx]; G.mods.items.push({ fx: b.fx, name: b.name }); recompute(); afterBoon(); };
-  });
-}
-
-function afterBoon() { showHall(); }
-
-/* ---------------- 大厅 · 军械库（每关打完回来升级武器 / 买道具，再出发） ---------------- */
-function weaponLevel(id) { return G.weaponLevels[id] || 0; }
-
-function hallNextLabel() {
-  if (G.endless) {
-    if (G.zone + 1 < cfg.zones.length) return '出发 → ' + cfg.zones[G.zone + 1].name;
-    return '出发 → 无尽 ' + (G.cycle + 1) + ' 轮';
-  }
-  const next = cfg.zones[G.zone + 1];
-  return next ? '出发 → ' + next.name : '出发 → 终局';
-}
-
-function showHall() {
-  const pool = cfg.items.filter(it => !G.ownedItems || !G.ownedItems[it.id]).sort(() => Math.random() - 0.5);
-  G.shopStock = pool.slice(0, cfg.economy.shopSlots).map(it => ({ it, sold: false }));
-  G.ownedItems = G.ownedItems || {};
-  renderHall();
-}
-
-function renderHall() {
-  const s = G.stats || {};
-  const ups = cfg.weaponUpgrades.map(u => {
-    const lv = weaponLevel(u.id), maxed = lv >= u.max, cost = maxed ? 0 : u.costs[lv];
-    const can = !maxed && G.gold >= cost;
-    return `<div class="wup">
-      <div class="info"><div class="n">${u.name}</div><div class="d">${u.desc}</div>
-      <div class="lv">Lv ${lv}/${u.max}${maxed ? ' · 已满' : ' · ' + cost + ' 金'}</div></div>
-      <button class="btn small ${maxed ? 'max' : (can ? 'primary' : '')}" data-wup="${u.id}" ${maxed ? 'disabled' : ''}>${maxed ? 'MAX' : '升级'}</button>
-    </div>`;
-  }).join('');
-  const items = G.shopStock.map((sh, i) => `
-    <div class="shop-item ${sh.sold ? 'sold' : ''}">
-      <div class="si-info"><div class="si-name">${sh.it.name}</div><div class="si-desc">${sh.it.desc}</div></div>
-      <button class="btn small" data-buy="${i}">${sh.sold ? '已售' : sh.it.price + ' 金'}</button>
-    </div>`).join('');
-  showOverlay(`<div class="ov-title">大厅 · 军械库</div>
-    <div class="ov-sub">${G.endless ? '无尽 · 第 ' + G.cycle + ' 轮 · ' : ''}金币 <b style="color:#ffd36b">${Math.round(G.gold)}</b> · 先升级武器，再出发</div>
-    <div class="weapon-strip">
-      <span>伤害 <b>${(s.dmg || 0).toFixed(1)}</b></span>
-      <span>射速 <b>${(s.fr || 0).toFixed(2)}</b></span>
-      <span>穿透 <b>${s.pierce || 0}</b></span>
-      <span>连发 <b>${s.burst || 0}</b></span>
-      <span>侧炮 <b>${s.side || 0}</b></span>
-      <span>护甲 <b>${Math.round(s.armor || 0)}</b></span>
-      <span>生命 <b>${Math.ceil(G.player.hp)}/${Math.ceil(s.hpMax || 0)}</b></span>
-    </div>
-    <div class="sec-title">武器升级（本局有效）</div>${ups}
-    <div class="sec-title">商店（本局有效）</div>${items}
-    <div class="ov-row" style="margin-top:14px"><button class="btn primary" id="hall_go">${hallNextLabel()}</button></div>
-    <div class="ov-note">武器与道具升级在本次冒险中持续生效；阵亡后清空，余烬 / 牙齿永久保留。</div>`);
-  document.querySelectorAll('#overlayBox [data-wup]').forEach(el => {
-    el.onclick = () => buyWeapon(el.dataset.wup);
-  });
-  document.querySelectorAll('#overlayBox [data-buy]').forEach(el => {
-    el.onclick = () => {
-      const i = +el.dataset.buy, sh = G.shopStock[i];
-      if (sh.sold) return;
-      if (G.gold < sh.it.price) { addToast('金币不足', '#ff8f8f'); return; }
-      G.gold -= sh.it.price; sh.sold = true; G.ownedItems[sh.it.id] = true;
-      G.mods.items.push({ fx: sh.it.fx, name: sh.it.name });
-      recompute();
-      renderHall();
-    };
-  });
-  $('hall_go').onclick = () => { hideOverlay(); nextZone(); };
-}
-
-function buyWeapon(id) {
-  const u = cfg.weaponUpgrades.find(x => x.id === id);
-  if (!u) return;
-  const lv = weaponLevel(id);
-  if (lv >= u.max) return;
-  const cost = u.costs[lv];
-  if (G.gold < cost) { addToast('金币不足', '#ff8f8f'); return; }
-  G.gold -= cost;
-  G.weaponLevels[id] = lv + 1;
-  G.mods.items.push({ fx: u.fx, name: u.name + ' Lv' + (lv + 1) });
-  recompute();
-  addToast('武器升级 · ' + u.name, '#ffd36b');
-  renderHall();
-}
-
-function nextZone() {
-  if (G.endless) {
-    if (G.zone + 1 < cfg.zones.length) setZone(G.zone + 1);
-    else { G.cycle++; setZone(0); }
-    return;
-  }
-  if (G.zone + 1 < cfg.zones.length) { setZone(G.zone + 1); return; }
-  showWin();
-}
-
-function showWin() {
-  settleRun();
-  const d = G.deathStats || {};
-  showOverlay(`<div class="ov-title" style="color:#ffd36b">通关！</div>
-    <div class="ov-sub">你通过了全部 5 个区域<br>击杀 ${G.kills} · 金币 ${Math.round(G.gold)} · 用时 ${Math.round(G.runTime)} 秒</div>
-    <div class="ov-note">本次获得余烬 +${d.earned || 0} · 牙齿 +${d.teeth || 0}</div>
-    <div class="ov-row">
-      <button class="btn primary" id="win_endless">继续无尽</button>
-      <button class="btn" id="win_hall">回大厅</button>
-    </div>`);
-  $('win_endless').onclick = () => { hideOverlay(); G.endless = true; G.cycle = 1; G.settled = false; setZone(0); };
-  $('win_hall').onclick = () => { hideOverlay(); showTitle(); };
-}
-
-function showDead() {
-  const d = G.deathStats || {};
-  showOverlay(`<div class="ov-title" style="color:#ff6b6b">你死了</div>
-    <div class="ov-sub">到达 Z${d.zone || 1} · 击杀 ${d.kills || 0} · 金币 ${d.gold || 0} · 用时 ${d.time || 0} 秒</div>
-    <div class="ov-note">余烬 +${d.earned || 0}（当前 ${META.ember}）· 牙齿 +${d.teeth || 0}（当前 ${META.teeth}/${cfg.metaProg.teethCap}）</div>
-    <div class="ov-row">
-      <button class="btn primary" id="dead_again">再来一局</button>
-      <button class="btn" id="dead_hall">回大厅</button>
-    </div>`);
-  $('dead_again').onclick = () => { hideOverlay(); startRun(G.mode); };
-  $('dead_hall').onclick = () => { hideOverlay(); showTitle(); };
+function showFail() {
+  const lv = G.level;
+  showOverlay(`<div class="ov-title" style="color:#ff6b6b">挑战失败</div>
+    <div class="ov-sub">${levelName(lv)} · 击杀 ${G.kills} · 本关金币 +${Math.round(G.deathGold || 0)}（已存入）</div>
+    <div class="ov-note">${isMilestone(lv) ? '本关是 5 的倍数关：难度 +20%，通关可得 100 钻石' : '通关可得 50 钻石'} · 可先回大厅强化武器再挑战</div>
+    <div class="ov-row"><button class="btn primary" id="fail_hall">返回大厅</button></div>`);
+  $('fail_hall').onclick = () => { hideOverlay(); showLobby(); };
 }
 
 /* ---------------- 覆盖层工具 ---------------- */
@@ -941,71 +778,168 @@ function hideOverlay() {
   G.overlayOpen = false;
 }
 
-/* ---------------- 大厅 / 局外成长 ---------------- */
-function upgUnlocked(id) { return (META.levels[id] || 0) > 0; }
+/* ---------------- 大厅：关卡 / 武器 / 强化 / 抽奖 ---------------- */
+function gachaStacks() { return Math.min(cfg.gacha.maxStacks, Math.floor((SAVE.cleared || 0) / (cfg.levels.milestone || 5))); }
+function gachaRates() {
+  const b = cfg.gacha.base, p = cfg.gacha.per5, st = gachaStacks();
+  const r = {
+    blue: b.blue + p.blue * st,
+    purple: b.purple + p.purple * st,
+    orange: b.orange + p.orange * st,
+    red: b.red + p.red * st,
+    rainbow: b.rainbow + p.rainbow * st,
+    darkgold: b.darkgold || 0
+  };
+  r.white = Math.max(0, 100 - r.blue - r.purple - r.orange - r.red - r.rainbow - r.darkgold);
+  return r;
+}
+function weaponPreview(def, grade) {
+  const gm = cfg.grades.mult[grade] || 1;
+  return { dmg: +(def.dmg * gm).toFixed(1), fr: def.fr, dps: +(def.dmg * gm * def.fr).toFixed(0) };
+}
+function nextLevel() { return (SAVE.cleared | 0) + 1; }
 
-function showTitle() {
+function showLobby() {
   G.state = 'title';
-  G.settled = false;
-  const ups = cfg.metaProg.upgrades.map(u => {
-    const lv = META.levels[u.id] || 0;
-    const maxed = lv >= u.max;
-    const cost = maxed ? 0 : u.costs[lv];
-    const can = !maxed && META.ember >= cost;
-    return `<div class="upg">
-      <div class="info"><div class="n">${u.name}</div><div class="d">${u.desc}</div>
-      <div class="lv">等级 ${lv}/${u.max}${maxed ? ' · 已满' : ' · 花费 ' + cost + ' 余烬'}</div></div>
-      <button class="btn small ${maxed ? 'max' : (can ? 'primary' : '')}" data-upg="${u.id}" ${maxed ? 'disabled' : ''}>${maxed ? 'MAX' : (can ? '升级' : '余烬不足')}</button>
+  G.overlayOpen = true;
+  const nl = nextLevel();
+  const milestone = isMilestone(nl);
+  const eq = equippedWeapon();
+  const eqv = weaponPreview(eq.def, eq.grade);
+  const wrows = cfg.weapons.map(w => {
+    const owned = SAVE.weapons[w.id] !== undefined;
+    const g = owned ? SAVE.weapons[w.id] : -1;
+    const gm = owned ? cfg.grades.mult[g] : 1;
+    const dmg = (w.dmg * gm).toFixed(0);
+    const canEnh = owned && g < 6;
+    const cost = canEnh ? cfg.enhance.costs[g + 1] : 0;
+    const eqp = SAVE.equipped === w.id;
+    return `<div class="wrow ${eqp ? 'eqp' : ''}">
+      <div class="winfo">
+        <div class="wname">${w.name} ${owned ? `<span class="gchip ${gradeClass(g)}">${GRADE_NAMES[g]}</span>` : '<span class="gchip unowned">未拥有</span>'}</div>
+        <div class="wdesc">${w.desc} · 伤害 ${dmg} · 射速 ${w.fr.toFixed(1)}${w.pierce ? ' · 穿透 ' + w.pierce : ''}${w.pellets > 1 ? ' · ' + w.pellets + ' 发' : ''}</div>
+      </div>
+      <div class="wbtns">
+        ${owned ? (eqp ? '<button class="btn small" disabled>已装备</button>' : `<button class="btn small" data-equip="${w.id}">装备</button>`) : ''}
+        ${owned ? `<button class="btn small ${canEnh && SAVE.gold >= cost ? 'primary' : ''}" data-enh="${w.id}" ${canEnh ? '' : 'disabled'}>${canEnh ? '强化 ' + cost + '金' : '已满阶'}</button>` : ''}
+      </div>
     </div>`;
   }).join('');
-  const descent = upgUnlocked('descent');
-  showOverlay(`
-    <div class="ov-title">裂 廊 3D</div>
-    <div class="ov-sub">RIFT CORRIDOR · 白盒 v${cfg.meta.version}<br>每局 12–18 分钟 · 5 区域 · 每关打完回大厅升级武器</div>
-    <div class="meta-top"><span>余烬 <b>${META.ember}</b></span><span>牙齿 <b>${META.teeth}/${cfg.metaProg.teethCap}</b>（+${META.teeth * cfg.metaProg.teethHp} 生命）</span><span>最远 <b>Z${META.bestZone || 1}</b></span></div>
-    <div class="meta-list">${ups}</div>
+  const r = gachaRates(), st = gachaStacks();
+  const rateRows = [['白', r.white, '#e8eefc'], ['蓝', r.blue, '#4fa8ff'], ['紫', r.purple, '#b06bff'], ['橙', r.orange, '#ff9f43'], ['红', r.red, '#ff4d5a'], ['七彩', r.rainbow, '#ffd36b'], ['暗金', r.darkgold, '#d4af37']]
+    .map(x => `<div class="rate"><span style="color:${x[2]}">${x[0]}</span><b style="color:${x[2]}">${x[1].toFixed(2)}%</b></div>`).join('');
+  showOverlay(`<div class="ov-title">裂 廊 3D · 大厅</div>
+    <div class="ov-sub">v${cfg.meta.version} · 只有 金币 / 钻石 两种货币</div>
+    <div class="lobby-cur"><span>金币 <b style="color:#ffd36b">${Math.round(SAVE.gold)}</b></span><span>钻石 <b style="color:#67e8ff">${Math.round(SAVE.diamonds)}</b></span><span>已通过 <b>${SAVE.cleared}</b> 关</span></div>
+    <div class="lobby-next ${milestone ? 'hard' : ''}">
+      <div class="ln-l">下一关</div>
+      <div class="ln-m">${levelName(nl)}${milestone ? ' <span class="tag-hard">强化关 · 难度+20%</span>' : ''}</div>
+      <div class="ln-s">${milestone ? '通关奖励 100 钻石' : '通关奖励 50 钻石'} · 主题「${cfg.zones[(nl - 1) % cfg.zones.length].name}」</div>
+    </div>
+    <div class="sec-title">当前武器</div>
+    <div class="weapon-strip">
+      <span>${eq.def.name} <b class="gtext ${gradeClass(eq.grade)}">${GRADE_NAMES[eq.grade]}</b></span>
+      <span>伤害 <b>${eqv.dmg}</b></span><span>射速 <b>${eqv.fr.toFixed(2)}</b></span><span>DPS <b>${eqv.dps}</b></span>
+      ${eq.def.pierce ? `<span>穿透 <b>${eq.def.pierce}</b></span>` : ''}${eq.def.pellets > 1 ? `<span>弹丸 <b>${eq.def.pellets}</b></span>` : ''}
+    </div>
+    <div class="sec-title">武器收藏（5 种 × 7 品阶 · 金币强化）</div>${wrows}
+    <div class="sec-title">武器抽奖（钻石）· 已通过 ${SAVE.cleared} 关，每 5 关升 1 层（${st}/${cfg.gacha.maxStacks}）</div>
+    <div class="gacha-box">
+      <div class="rates">${rateRows}</div>
+      <div class="ov-row">
+        <button class="btn" id="gacha1">单抽 200 💎</button>
+        <button class="btn primary" id="gacha10">十连 1800 💎</button>
+      </div>
+      <div class="ov-note" style="margin-top:6px">抽到更高品阶→替换；相同或更低→转化为金币。暗金只能强化获得（抽奖 0%）。</div>
+    </div>
     <div class="ov-row" style="margin-top:14px">
-      <button class="btn primary" id="start_normal">开始游戏</button>
-      <button class="btn ${descent ? '' : 'max'}" id="start_descent" ${descent ? '' : 'disabled'}>深渊模式</button>
+      <button class="btn primary big" id="start_level">进入${levelName(nl)} →</button>
     </div>
     <div class="ov-row">
       <button class="btn small" id="open_tuner">⚙ 调参</button>
       <button class="btn small warn" id="reset_save">重置存档</button>
-    </div>
-    <div class="ov-note">拖动屏幕左右移动 · 自动射击 · 每 ${cfg.gate.interval} 秒一道二选一门<br>局外成长：余烬升级 + 牙齿（每局击杀自动累积）</div>`);
-  document.querySelectorAll('#overlayBox [data-upg]').forEach(el => {
-    el.onclick = () => buyUpgrade(el.dataset.upg);
-  });
-  $('start_normal').onclick = () => { hideOverlay(); startRun('normal'); };
-  $('start_descent').onclick = () => { if (descent) { hideOverlay(); startRun('descent'); } };
+    </div>`);
+  document.querySelectorAll('#overlayBox [data-equip]').forEach(el => { el.onclick = () => equipWeapon(el.dataset.equip); });
+  document.querySelectorAll('#overlayBox [data-enh]').forEach(el => { el.onclick = () => enhanceWeapon(el.dataset.enh); });
+  $('gacha1').onclick = () => doGacha(1);
+  $('gacha10').onclick = () => doGacha(10);
+  $('start_level').onclick = () => { hideOverlay(); startLevel(nextLevel()); };
   $('open_tuner').onclick = () => toggleTuner();
   $('reset_save').onclick = () => {
-    if (!confirm('重置所有局外成长与存档？')) return;
-    META = { ember: 0, teeth: 0, levels: {}, runs: 0, bestZone: 0, bestKills: 0 };
-    saveMeta(); showTitle();
+    if (!confirm('重置存档：金币/钻石/武器/关卡进度清零，恢复初始 100000 钻石？')) return;
+    SAVE = deepClone(SAVE_DEFAULT); saveGame(); showLobby();
   };
 }
 
-function buyUpgrade(id) {
-  const u = cfg.metaProg.upgrades.find(x => x.id === id);
-  if (!u) return;
-  const lv = META.levels[id] || 0;
-  if (lv >= u.max) return;
-  const cost = u.costs[lv];
-  if (META.ember < cost) { addToast('余烬不足', '#ff8f8f'); return; }
-  META.ember -= cost;
-  META.levels[id] = lv + 1;
-  saveMeta();
-  addToast('已升级 ' + u.name, '#ffd36b');
-  showTitle();
+function equipWeapon(id) {
+  if (SAVE.weapons[id] === undefined) return;
+  SAVE.equipped = id; saveGame();
+  addToast('已装备 ' + cfg.weapons.find(w => w.id === id).name, '#67e8ff');
+  showLobby();
+}
+
+function enhanceWeapon(id) {
+  const def = cfg.weapons.find(w => w.id === id);
+  if (!def || SAVE.weapons[id] === undefined) return;
+  const g = SAVE.weapons[id];
+  if (g >= 6) { addToast('已是暗金满阶', '#ffd36b'); return; }
+  const cost = cfg.enhance.costs[g + 1];
+  if (SAVE.gold < cost) { addToast('金币不足（需要 ' + cost + '）', '#ff8f8f'); return; }
+  SAVE.gold -= cost;
+  SAVE.weapons[id] = g + 1;
+  saveGame();
+  addToast(def.name + ' 强化至 ' + GRADE_NAMES[g + 1] + '！', GRADE_COLORS[g + 1]);
+  showLobby();
+}
+
+function doGacha(n) {
+  const cost = n >= 10 ? cfg.gacha.tenCost : cfg.gacha.singleCost * n;
+  if (SAVE.diamonds < cost) { addToast('钻石不足（需要 ' + cost + '）', '#ff8f8f'); return; }
+  SAVE.diamonds -= cost;
+  const r = gachaRates();
+  const probs = [r.white, r.blue, r.purple, r.orange, r.red, r.rainbow, r.darkgold];
+  const results = [];
+  let gainedGold = 0;
+  for (let i = 0; i < n; i++) {
+    let roll = Math.random() * 100, grade = 0;
+    for (let k = 0; k < probs.length; k++) { roll -= probs[k]; if (roll <= 0) { grade = k; break; } }
+    const def = pick(cfg.weapons);
+    const owned = SAVE.weapons[def.id] !== undefined ? SAVE.weapons[def.id] : -1;
+    let outcome;
+    if (grade > owned) {
+      SAVE.weapons[def.id] = grade;
+      outcome = { def, grade, upgraded: owned >= 0, dup: 0 };
+    } else {
+      const g = cfg.gacha.dupGold[grade] || 0;
+      SAVE.gold += g; gainedGold += g;
+      outcome = { def, grade, upgraded: false, dup: g };
+    }
+    results.push(outcome);
+  }
+  saveGame();
+  showGachaResults(results, cost, gainedGold);
+}
+
+function showGachaResults(results, cost, gainedGold) {
+  const cards = results.map(o => `
+    <div class="pull ${gradeClass(o.grade)} ${o.dup ? 'dup' : ''}">
+      <div class="pull-g">${GRADE_NAMES[o.grade]}</div>
+      <div class="pull-n">${o.def.name}</div>
+      <div class="pull-s">${o.dup ? '重复 → +' + o.dup + ' 金' : (o.upgraded ? '品阶提升！' : '新武器！')}</div>
+    </div>`).join('');
+  showOverlay(`<div class="ov-title">抽奖结果</div>
+    <div class="ov-sub">花费 ${cost} 钻石${gainedGold ? ' · 重复转化金币 +' + gainedGold : ''}</div>
+    <div class="pulls">${cards}</div>
+    <div class="ov-row" style="margin-top:14px"><button class="btn primary" id="pull_ok">确定</button></div>`);
+  $('pull_ok').onclick = () => { hideOverlay(); showLobby(); };
 }
 
 /* ---------------- HUD ---------------- */
 function setText(id, v) { const el = $(id); if (el && el.textContent !== String(v)) el.textContent = v; }
 function updateHud(force) {
   if (G.state === 'title') return;
-  const z = cfg.zones[G.zone];
-  setText('zoneName', z.name + (G.endless ? ' · 无尽 ' + G.cycle : ''));
+  const lv = G.level;
+  setText('zoneName', levelName(lv) + (isMilestone(lv) ? ' · 强化关+20%' : ''));
   setText('zoneTime', Math.floor(G.zoneTime) + 's');
   const s = G.stats || { hpMax: 1 };
   const hpPct = clamp(G.player.hp / s.hpMax, 0, 1);
@@ -1015,7 +949,8 @@ function updateHud(force) {
   setText('stFr', s.fr.toFixed(2));
   setText('stArmor', Math.round(s.armor));
   setText('stRegen', Math.round(s.regen));
-  setText('stGold', Math.round(G.gold));
+  setText('stGold', Math.round(SAVE.gold + G.gold));
+  setText('stDiamond', Math.round(SAVE.diamonds));
   setText('stDice', G.dice);
   const prog = G.boss ? 1 : clamp(G.zoneTime / G.zoneLimit, 0, 1);
   $('progFill').style.width = (prog * 100) + '%';
@@ -1127,7 +1062,7 @@ function updateEnemies(dt) {
         if (e.shootTimer <= 0) {
           e.shootTimer = t.rangedCd || 2.5;
           const dx = G.player.x - p.x, dz = pz - p.z, L = Math.hypot(dx, dz) || 1;
-          spawnProjectile(p.x, 1.6, p.z, dx / L * 14, dz / L * 14, (t.rangedDmg || 30) * (1 + G.zone * 0.15), false);
+          spawnProjectile(p.x, 1.6, p.z, dx / L * 14, dz / L * 14, (t.rangedDmg || 30) * levelDmgMul(), false);
         }
       }
     } else if (t.behavior === 'summoner') {
@@ -1166,7 +1101,8 @@ function updateBullets(dt) {
     b.prevZ = b.z;
     b.z -= b.speed * dt;
     b.mesh.position.z = b.z;
-    if (b.z < -150) { b.active = false; b.mesh.visible = false; continue; }
+    if (b.vx) b.mesh.position.x += b.vx * dt;
+    if (b.z < -150 || Math.abs(b.mesh.position.x) > 10) { b.active = false; b.mesh.visible = false; continue; }
     // 敌人
     for (const e of G.enemies) {
       if (e.dead || !e.mesh) continue;
@@ -1310,13 +1246,13 @@ setInterval(() => {
 function showPause() {
   if (G.overlayOpen) return;
   showOverlay(`<div class="ov-title">暂停</div>
-    <div class="ov-sub">${G.endless ? '无尽 ' + G.cycle : cfg.zones[G.zone].name} · 击杀 ${G.kills} · 金币 ${Math.round(G.gold)}</div>
+    <div class="ov-sub">${levelName(G.level)} · 击杀 ${G.kills} · 本关金币 ${Math.round(G.gold)} · 已通过 ${SAVE.cleared} 关</div>
     <div class="ov-row"><button class="btn primary" id="pz_resume">继续</button></div>
-    <div class="ov-row"><button class="btn" id="pz_restart">重开一局</button><button class="btn" id="pz_hall">放弃并回大厅</button></div>
+    <div class="ov-row"><button class="btn" id="pz_restart">重开本关</button><button class="btn" id="pz_hall">回大厅（金币入账）</button></div>
     <div class="ov-row"><button class="btn small" id="pz_tuner">⚙ 调参</button></div>`);
   $('pz_resume').onclick = () => { hideOverlay(); };
-  $('pz_restart').onclick = () => { hideOverlay(); startRun(G.mode); };
-  $('pz_hall').onclick = () => { hideOverlay(); showTitle(); };
+  $('pz_restart').onclick = () => { hideOverlay(); startLevel(G.level); };
+  $('pz_hall').onclick = () => { settleRunGold(); hideOverlay(); showLobby(); };
   $('pz_tuner').onclick = () => toggleTuner();
 }
 
@@ -1328,8 +1264,8 @@ function toggleTuner() {
 }
 function fillTuner() {
   const set = (id, v) => { const el = $(id); if (el) el.value = v; };
-  set('t_dmg', cfg.player.dmg); set('t_fr', cfg.player.fr); set('t_hp', cfg.player.hp);
-  set('t_armor', cfg.player.armor); set('t_regen', cfg.player.regen);
+  set('t_wdmg', cfg.tune.weaponDmgMult); set('t_wfr', cfg.tune.weaponFrMult);
+  set('t_hp', cfg.player.hp); set('t_armor', cfg.player.armor); set('t_regen', cfg.player.regen);
   set('t_enemyhp', cfg.tune.enemyHpMult); set('t_spawn', cfg.tune.spawnRate);
   set('t_gate', cfg.gate.interval); set('t_duration', cfg.tune.durationMult);
   set('t_gold', cfg.tune.goldMult); set('t_speed', cfg.tune.timeScale);
@@ -1338,9 +1274,10 @@ function fillTuner() {
 function applyTuner() {
   const num = id => parseFloat($(id).value);
   OVER = OVER || {};
-  OVER.player = Object.assign({}, OVER.player, { dmg: num('t_dmg'), fr: num('t_fr'), hp: num('t_hp'), armor: num('t_armor'), regen: num('t_regen') });
+  OVER.player = Object.assign({}, OVER.player, { hp: num('t_hp'), armor: num('t_armor'), regen: num('t_regen') });
   OVER.gate = Object.assign({}, OVER.gate, { interval: num('t_gate') });
   OVER.tune = Object.assign({}, OVER.tune, {
+    weaponDmgMult: num('t_wdmg'), weaponFrMult: num('t_wfr'),
     enemyHpMult: num('t_enemyhp'), spawnRate: num('t_spawn'), durationMult: num('t_duration'),
     goldMult: num('t_gold'), timeScale: num('t_speed'), god: $('t_god').checked, onehit: $('t_onehit').checked
   });
@@ -1353,6 +1290,7 @@ function rebuildCfg() {
   cfg.tune = Object.assign({}, DEFAULT.tuneDefaults, cfg.tune || {});
   recompute();
   if (G.stats) G.player.hp = Math.min(G.player.hp, G.stats.hpMax);
+  if (G.state === 'title' && G.overlayOpen) showLobby();
 }
 function tunerReset() {
   OVER = {};
@@ -1413,46 +1351,46 @@ document.addEventListener('visibilitychange', () => {
 
 /* ---------------- 测试钩子 ---------------- */
 window.__TEST__ = {
-  start: (mode) => startRun(mode || 'normal'),
+  start: (lv) => startLevel(lv || nextLevel()),
   state: () => ({
-    state: G.state, frame: G.frame, zone: G.zone + 1, endless: G.endless, cycle: G.cycle,
+    state: G.state, frame: G.frame, level: G.level, levelName: levelName(G.level), theme: G.zone,
     hp: Math.round(G.player.hp), hpMax: G.stats ? Math.round(G.stats.hpMax) : 0,
     dmg: G.stats ? +G.stats.dmg.toFixed(1) : 0, fr: G.stats ? +G.stats.fr.toFixed(2) : 0,
     armor: G.stats ? Math.round(G.stats.armor) : 0,
-    kills: G.kills, gold: Math.round(G.gold), dice: G.dice, scrolls: G.scrolls,
+    kills: G.kills, runGold: Math.round(G.gold), gold: Math.round(SAVE.gold), diamonds: Math.round(SAVE.diamonds),
+    dice: G.dice, cleared: SAVE.cleared, equipped: SAVE.equipped, weapons: JSON.parse(JSON.stringify(SAVE.weapons)),
     enemies: G.enemies.filter(e => !e.dead).length, bullets: G.bullets.filter(b => b.active).length,
     boss: G.boss ? { name: G.boss.name, hp: Math.round(G.boss.hp), hpMax: Math.round(G.boss.hpMax) } : null,
     gate: G.activeGate ? G.activeGate.panels.map(p => p.opt.name) : null,
-    overlay: G.overlayOpen ? ($('overlayBox').querySelector('.ov-title') || {}).textContent : null,
-    stageRunes: G.stageRunes.map(r => r.name), carried: G.carriedRunes.slice(),
-    meta: { ember: META.ember, teeth: META.teeth, levels: META.levels },
+    overlay: G.overlayOpen ? (($('overlayBox').querySelector('.ov-title') || {}).textContent || '') : null,
+    stageRunes: G.stageRunes.map(r => r.name),
     errors: G.errors.slice(-4)
   }),
-  give: (g, d) => { G.gold += g || 0; G.dice += d || 0; },
+  give: (g, d) => { if (g) { SAVE.gold += g; } if (d) { SAVE.diamonds += d; } saveGame(); },
   move: x => { G.targetX = clamp(x, -5.4, 5.4); },
   click: id => { const el = $(id); if (el) { el.click(); return 'ok'; } return 'miss'; },
-  buy: id => buyUpgrade(id),
-  resetMeta: () => { META = { ember: 0, teeth: 0, levels: {}, runs: 0, bestZone: 0, bestKills: 0 }; saveMeta(); showTitle(); },
-  addEmber: n => { META.ember += n; saveMeta(); },
   tune: o => Object.assign(cfg.tune, o),
   speed: v => { cfg.tune.timeScale = v; },
   gate: v => { cfg.gate.interval = v; },
   hurt: n => hurtPlayer(n, false),
   killBoss: () => { if (G.boss) { G.boss.hp = 0; bossDie(); } },
   hideOverlay: () => hideOverlay(),
-  title: () => showTitle(),
+  lobby: () => showLobby(),
   enemies: () => G.enemies.filter(e => !e.dead && e.mesh).map(e => ({ id: e.type.id, x: +e.mesh.position.x.toFixed(2), z: +e.mesh.position.z.toFixed(2), hp: Math.round(e.hp) })),
   killAll: () => { G.enemies.slice().forEach(e => damageEnemy(e, 999999)); return G.kills; },
   hpMax: () => G.stats.hpMax,
-  metaState: () => ({ ember: META.ember, teeth: META.teeth, levels: META.levels }),
-  weapon: () => JSON.parse(JSON.stringify(G.weaponLevels || {})),
-  buyWeapon: id => buyWeapon(id),
-  hall: () => showHall(),
-  closeOverlay: () => hideOverlay()
+  gacha: n => doGacha(n || 1),
+  rates: () => gachaRates(),
+  enhance: id => enhanceWeapon(id),
+  equip: id => equipWeapon(id),
+  save: () => JSON.parse(JSON.stringify(SAVE)),
+  grant: (id, grade) => { SAVE.weapons[id] = clamp(grade || 0, 0, 6); saveGame(); showLobby(); },
+  resetSave: () => { SAVE = deepClone(SAVE_DEFAULT); saveGame(); showLobby(); return SAVE; },
+  levels: () => ({ cleared: SAVE.cleared, next: nextLevel(), stacks: gachaStacks(), rates: gachaRates() })
 };
 
 /* ---------------- 启动 ---------------- */
 recompute();
 G.player.hp = G.stats.hpMax;
-showTitle();
+showLobby();
 requestAnimationFrame(loop);
