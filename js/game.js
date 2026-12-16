@@ -44,8 +44,16 @@ const saveMeta = () => { try { localStorage.setItem(KEY_META, JSON.stringify(MET
 
 /* ---------------- Three 初始化 ---------------- */
 const canvas = $('gl');
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
+let renderer;
+try {
+  renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+} catch (e) {
+  const el = document.getElementById('boot');
+  if (el) { el.style.display = 'flex'; el.textContent = '需要支持 WebGL2 的浏览器'; }
+  throw e;
+}
+canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); });
+renderer.setPixelRatio(Math.min(1.75, window.devicePixelRatio || 1));
 renderer.setClearColor(0x05070d, 1);
 const scene = new THREE.Scene();
 scene.fog = new THREE.Fog(0x05070d, 42, 150);

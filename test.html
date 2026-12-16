@@ -1,0 +1,17 @@
+<!DOCTYPE html><html><body style="margin:0;background:#000">
+<canvas id="c" style="width:100vw;height:100vh"></canvas>
+<script type="module">
+import * as THREE from './vendor/three.module.js';
+const r=new THREE.WebGLRenderer({canvas:document.getElementById('c'),antialias:false});
+r.setPixelRatio(1); r.setSize(innerWidth,innerHeight,false);
+const s=new THREE.Scene(), cam=new THREE.PerspectiveCamera(60,innerWidth/innerHeight,0.1,100);
+cam.position.z=4;
+const m=new THREE.Mesh(new THREE.BoxGeometry(1,1,1),new THREE.MeshBasicMaterial({color:0x67e8ff}));
+s.add(m);
+window.__CTX={lost:0,frames:0};
+const gl=r.getContext();
+gl.canvas.addEventListener('webglcontextlost',()=>{window.__CTX.lost++;});
+function loop(){requestAnimationFrame(loop);m.rotation.x+=0.01;m.rotation.y+=0.013;r.render(s,cam);window.__CTX.frames++;}
+loop();
+window.__CTX.check=()=>({lost:gl.isContextLost(),losses:window.__CTX.lost,frames:window.__CTX.frames});
+</script></body></html>
