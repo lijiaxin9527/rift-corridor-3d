@@ -722,6 +722,7 @@ function spawnBoss() {
 
 function updateBoss(dt) {
   const b = G.boss; if (!b) return;
+  if (!isFinite(b.hp)) b.hp = isFinite(b.hpMax) ? b.hpMax : 1;   // 血量异常时恢复满血，避免血条消失且打不死
   b.sway += dt;
   b.x = Math.sin(b.sway * 0.6) * 3.0;
   b.mesh.position.x = b.x;
@@ -1177,6 +1178,7 @@ function update(dt) {
   updateEnemies(dt);
   updateBullets(dt);
   updateDots(dt);
+  if (G.boss && G.boss.hp <= 0) bossDie();                        // 兜底：血量归零立即结算
   updateProjectiles(dt);
   updateGate(dt);
   if (G.boss) updateBoss(dt);
