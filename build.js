@@ -1,8 +1,9 @@
 // 构建：复制 js/css/vendor 为带哈希文件，重写 import 与 index 引用，输出 dist/
 const fs = require('fs'), path = require('path'), crypto = require('crypto');
 const root = __dirname, dist = path.join(root, 'dist');
-fs.rmSync(dist, { recursive: true, force: true });
+// 保留历史带哈希产物：旧版 index.html 被 CDN 缓存时仍能加载旧资源，避免 404 黑屏
 ['js', 'css', 'vendor'].forEach(d => fs.mkdirSync(path.join(dist, d), { recursive: true }));
+try { fs.unlinkSync(path.join(dist, 'index.html')); } catch (e) {}
 const hash = buf => crypto.createHash('sha1').update(buf).digest('hex').slice(0, 8);
 const read = p => fs.readFileSync(path.join(root, p));
 const write = (p, b) => fs.writeFileSync(path.join(dist, p), b);

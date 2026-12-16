@@ -321,6 +321,12 @@ function recompute() {
     fr *= 1 + agg.frOsc * Math.sin((G.time / p) * Math.PI * 2) * 0.5;
   }
   if (G.player.hp > 0 && G.player.hp / hpMax < 0.3) { dmg *= 1 + agg.lowHpDmg; armor += agg.lowHpArmor; }
+  // NaN 防护：任何来源的非法数值都回退到基础值，避免血条 NaN / 敌人打不死
+  if (!isFinite(dmg) || dmg < 0) dmg = 10;
+  if (!isFinite(fr) || fr <= 0) fr = 4;
+  if (!isFinite(hpMax) || hpMax <= 0) hpMax = 500;
+  if (!isFinite(armor) || armor < 0) armor = 0;
+  if (!isFinite(b.regen + agg.regen)) agg.regen = 0;
   G.agg = agg;
   G.stats = {
     hpMax, armor, regen: b.regen + agg.regen, dmg, fr,
@@ -364,6 +370,7 @@ function startLevel(level) {
   $('hud').classList.remove('hidden');
   G.state = 'run';
   G.lobbyBanner = null;
+  G.clearDone = false; G.levelClearing = false;
   G.level = level;
   G.zone = (level - 1) % cfg.zones.length;
   G.zoneTime = 0;
@@ -453,6 +460,7 @@ function enemyPos(e) { return e.mesh ? e.mesh.position : null; }
 function killEnemy(e) {
   if (!e || e.dead) return;
   if (e === G.boss) { bossDie(); return; }
+  if (!e.type) { e.dead = true; if (e.mesh) removeEnemy(e); return; }
   if (e.type.id === 'reviver' && !e.revived) {
     e.revived = true; e.hp = e.hpMax * 0.5;
     if (e.mesh) e.mesh.scale.multiplyScalar(1.08);
@@ -488,20 +496,26 @@ function killEnemy(e) {
 function damageEnemy(e, dmg, opts) {
   if (!e || e.dead) return;
   opts = opts || {};
-  let d = dmg;
+  let d = Number(dmg);
+  if (!isFinite(d) || d < 0) d = 0;
   if (e.shield > 0) { e.shield--; d = 1; }
-  if (e === G.boss && G.stats.damocles > 0) d += G.stats.armor * G.stats.damocles * 0.3;
+  if (e === G.boss && G.stats.damocles > 0) d += (G.stats.armor || 0) * G.stats.damocles * 0.3;
   if (!opts.noScar && G.stats.scarDmg > 0 && G.stats.scarHits > 0) {
     e.hitCount = (e.hitCount || 0) + 1;
     if (e.hitCount % G.stats.scarHits === 0) d += G.stats.scarDmg;
   }
-  if (G.stats.frontDmg > 0 && Math.abs(e.x - G.player.x) < 1.1) d += G.stats.frontDmg;
-  if (cfg.tune.onehit) d = e.hp;
+  if (G.stats.frontDmg > 0 && Math.abs((e.x || 0) - G.player.x) < 1.1) d += G.stats.frontDmg;
+  if (cfg.tune.onehit) d = isFinite(e.hp) ? e.hp : (e.hpMax || 0);
+  if (!isFinite(e.hp)) e.hp = isFinite(e.hpMax) ? e.hpMax : 1;
   e.hp -= d; e.flash = 0.09;
+  if (!isFinite(e.hp)) e.hp = 1;                       // 防 NaN 卡死（血条消失但 BOSS 不死）
   if (e.mesh && e.mesh.material && 'emissiveIntensity' in e.mesh.material) e.mesh.material.emissiveIntensity = 1.2;
   if (G.stats.echoPct > 0 && !opts.noEcho) G.echoes.push({ e, dmg: d * G.stats.echoPct, t: G.stats.echoDelay });
-  if (G.stats.burnDmg > 0) e.dots.push({ dmg: G.stats.burnDmg, ticks: G.stats.burnTicks, interval: G.stats.burnInterval, t: 0, color: 'burn' });
-  if (G.stats.poisonDmg > 0) e.dots.push({ dmg: G.stats.poisonDmg, ticks: G.stats.poisonTicks, interval: G.stats.poisonInterval, t: 0, color: 'poison' });
+  if (!e.dots) e.dots = [];
+  if (!opts.noDot) {
+    if (G.stats.burnDmg > 0 && e.dots.length < 10) e.dots.push({ dmg: G.stats.burnDmg, ticks: G.stats.burnTicks, interval: G.stats.burnInterval, t: 0, color: 'burn' });
+    if (G.stats.poisonDmg > 0 && e.dots.length < 10) e.dots.push({ dmg: G.stats.poisonDmg, ticks: G.stats.poisonTicks, interval: G.stats.poisonInterval, t: 0, color: 'poison' });
+  }
   if (e.hp <= 0) killEnemy(e);
 }
 
@@ -701,7 +715,7 @@ function spawnBoss() {
   group.position.set(0, 0, -52);
   scene.add(group);
   G.boss = { mesh: group, body, ring, name: b.name, hp: hpMax, hpMax, contact: b.contact * levelDmgMul(),
-    attackCd: b.attackCd, attackTimer: 2.0, patterns: b.patterns, pi: 0, phase: 0, sway: 0, x: 0, z: -52 };
+    attackCd: b.attackCd, attackTimer: 2.0, patterns: b.patterns, pi: 0, phase: 0, sway: 0, x: 0, z: -52, dots: [], dead: false };
   G.bossSpawned = true;
   addToast(b.name + ' 出现！', '#ff8f6b');
 }
@@ -737,7 +751,9 @@ function updateBoss(dt) {
 }
 
 function bossDie() {
-  const b = G.boss; if (!b) return;
+  const b = G.boss;
+  if (!b || b.dead) return;
+  b.dead = true;
   burstParts(b.x, 4, b.z, 0xffd36b, 30);
   scene.remove(b.mesh);
   b.mesh.traverse(o => { if (o.material) o.material.dispose(); });
@@ -790,19 +806,26 @@ function die() {
 
 /* ---------------- 通关结算（回到大厅） ---------------- */
 function clearLevel() {
+  if (G.clearDone) return;
+  G.clearDone = true;
   const lv = G.level;
   const milestone = isMilestone(lv);
   const gems = milestone ? cfg.levels.diamondMilestone : cfg.levels.diamondNormal;
   const gold = Math.round(G.gold);
-  SAVE.diamonds += gems;
-  SAVE.cleared = Math.max(SAVE.cleared, lv);
-  SAVE.gold += G.gold; G.gold = 0;
-  saveGame();
-  G.player.hp = Math.max(G.player.hp, 1);
-  enterLobby({
-    tab: 'adventure', selected: nextLevel(),
-    banner: { type: 'ok', title: `${levelName(lv)} 通关！`, text: `获得 ${gems} 钻石${milestone ? '（5 的倍数关奖励）' : ''} · 本关金币 +${gold}${milestone ? ' · 强化关难度+20%' : ''}` }
-  });
+  try {
+    SAVE.diamonds += gems;
+    SAVE.cleared = Math.max(SAVE.cleared, lv);
+    SAVE.gold += G.gold; G.gold = 0;
+    saveGame();
+    G.player.hp = Math.max(G.player.hp, 1);
+    enterLobby({
+      tab: 'adventure', selected: nextLevel(),
+      banner: { type: 'ok', title: `${levelName(lv)} 通关！`, text: `获得 ${gems} 钻石${milestone ? '（5 的倍数关奖励）' : ''} · 本关金币 +${gold}${milestone ? ' · 强化关难度+20%' : ''}` }
+    });
+  } catch (err) {
+    G.errors.push('clearLevel: ' + (err && err.stack || err));
+    try { hideOverlay(); G.state = 'lobby'; enterLobby({ tab: 'adventure', selected: Math.min(nextLevel(), lv + 1), banner: { type: 'ok', title: `${levelName(lv)} 通关！`, text: `获得 ${gems} 钻石` } }); } catch (e2) { G.state = 'lobby'; G.overlayOpen = false; }
+  }
 }
 
 /* ---------------- 覆盖层工具 ---------------- */
@@ -1060,9 +1083,10 @@ function updateHud(force) {
   setText('zoneName', levelName(lv) + (isMilestone(lv) ? ' · 强化关+20%' : ''));
   setText('zoneTime', Math.floor(G.zoneTime) + 's');
   const s = G.stats || { hpMax: 1 };
-  const hpPct = clamp(G.player.hp / s.hpMax, 0, 1);
+  const safeMax = Math.max(1, isFinite(s.hpMax) ? s.hpMax : 1);
+  const hpPct = clamp((isFinite(G.player.hp) ? G.player.hp : 0) / safeMax, 0, 1);
   $('hpFill').style.width = (hpPct * 100) + '%';
-  setText('hpText', Math.ceil(G.player.hp) + '/' + Math.ceil(s.hpMax));
+  setText('hpText', Math.ceil(isFinite(G.player.hp) ? G.player.hp : 0) + '/' + Math.ceil(safeMax));
   setText('stDmg', s.dmg.toFixed(1));
   setText('stFr', s.fr.toFixed(2));
   setText('stArmor', Math.round(s.armor));
@@ -1076,7 +1100,9 @@ function updateHud(force) {
   if (G.boss) {
     bb.classList.remove('hidden');
     setText('bossName', G.boss.name);
-    $('bossFill').style.width = clamp(G.boss.hp / G.boss.hpMax, 0, 1) * 100 + '%';
+    const bmax = Math.max(1, isFinite(G.boss.hpMax) ? G.boss.hpMax : 1);
+    const bratio = isFinite(G.boss.hp) ? clamp(G.boss.hp / bmax, 0, 1) : 0;
+    $('bossFill').style.width = (bratio * 100) + '%';
   } else bb.classList.add('hidden');
   const hb = $('holyBtn');
   const h = s.holy || {};
@@ -1150,9 +1176,12 @@ function update(dt) {
 
   updateEnemies(dt);
   updateBullets(dt);
+  updateDots(dt);
   updateProjectiles(dt);
   updateGate(dt);
   if (G.boss) updateBoss(dt);
+  // 安全兜底：Boss 已出场但对象丢失且仍在战斗 → 直接按通关结算，避免卡关
+  if (G.state === 'run' && G.bossSpawned && !G.boss && !G.overlayOpen) clearLevel();
 
   // 回响
   if (G.echoes && G.echoes.length) {
@@ -1162,6 +1191,23 @@ function update(dt) {
 
   updateHud();
   renderScene(dt);
+}
+
+/* 持续伤害（火焰 / 瘟疫）：每跳对敌人或 Boss 结算，不吃护甲；同一敌人最多叠 10 层 */
+function updateDots(dt) {
+  const list = G.boss ? G.enemies.concat([G.boss]) : G.enemies.slice();
+  for (const e of list) {
+    if (!e || e.dead || !e.dots || !e.dots.length) continue;
+    for (const d of e.dots) {
+      d.t = (d.t || 0) + dt;
+      while (d.t >= d.interval && d.ticks > 0 && !e.dead) {
+        d.t -= d.interval; d.ticks--;
+        if (!isFinite(d.dmg)) { d.ticks = 0; break; }
+        damageEnemy(e, d.dmg, { noEcho: true, noDot: true, noText: true });
+      }
+    }
+    if (e.dots) e.dots = e.dots.filter(d => d.ticks > 0);
+  }
 }
 
 function updateEnemies(dt) {
@@ -1288,6 +1334,7 @@ function renderScene(dt) {
   const px = G.player.x;
   camera.position.x += (px * 0.45 - camera.position.x) * Math.min(1, dt * 6);
   camera.position.y = 6.6 + (G.shake > 0 ? rnd(-G.shake, G.shake) : 0);
+  camera.position.z = 23;
   camera.lookAt(px * 0.25, 2.2, -10);
   if (G.stats) syncGun(G.stats);
   playerGroup.position.set(G.player.x, 0, cfg.player.z);
@@ -1400,22 +1447,40 @@ function fillTuner() {
   $('t_god').checked = !!cfg.tune.god; $('t_onehit').checked = !!cfg.tune.onehit;
 }
 function applyTuner() {
-  const num = id => parseFloat($(id).value);
+  const num = (id, fb) => { const v = parseFloat($(id).value); return Number.isFinite(v) ? v : fb; };
+  const d = DEFAULT;
   OVER = OVER || {};
-  OVER.player = Object.assign({}, OVER.player, { hp: num('t_hp'), armor: num('t_armor'), regen: num('t_regen') });
-  OVER.gate = Object.assign({}, OVER.gate, { interval: num('t_gate') });
+  OVER.player = Object.assign({}, OVER.player, {
+    hp: num('t_hp', d.player.hp), armor: num('t_armor', d.player.armor), regen: num('t_regen', d.player.regen)
+  });
+  OVER.gate = Object.assign({}, OVER.gate, { interval: num('t_gate', d.gate.interval) });
   OVER.tune = Object.assign({}, OVER.tune, {
-    weaponDmgMult: num('t_wdmg'), weaponFrMult: num('t_wfr'),
-    enemyHpMult: num('t_enemyhp'), spawnRate: num('t_spawn'), durationMult: num('t_duration'),
-    goldMult: num('t_gold'), timeScale: num('t_speed'), god: $('t_god').checked, onehit: $('t_onehit').checked
+    weaponDmgMult: num('t_wdmg', d.tuneDefaults.weaponDmgMult), weaponFrMult: num('t_wfr', d.tuneDefaults.weaponFrMult),
+    enemyHpMult: num('t_enemyhp', d.tuneDefaults.enemyHpMult), spawnRate: num('t_spawn', d.tuneDefaults.spawnRate),
+    durationMult: num('t_duration', d.tuneDefaults.durationMult), goldMult: num('t_gold', d.tuneDefaults.goldMult),
+    timeScale: num('t_speed', d.tuneDefaults.timeScale), god: $('t_god').checked, onehit: $('t_onehit').checked
   });
   try { localStorage.setItem(KEY_OV, JSON.stringify(OVER)); } catch (e) {}
   rebuildCfg();
   addToast('数值已应用', '#8fe0ff');
 }
+function sanitizeCfg() {
+  const d = DEFAULT, u = cfg.tune;
+  ['weaponDmgMult', 'weaponFrMult', 'enemyHpMult', 'spawnRate', 'durationMult', 'goldMult', 'timeScale'].forEach(k => {
+    if (!isFinite(u[k]) || u[k] <= 0) u[k] = d.tuneDefaults[k];
+  });
+  u.timeScale = clamp(u.timeScale, 0.1, 8);
+  u.weaponDmgMult = clamp(u.weaponDmgMult, 0.05, 50);
+  u.weaponFrMult = clamp(u.weaponFrMult, 0.05, 50);
+  u.enemyHpMult = clamp(u.enemyHpMult, 0.05, 100);
+  ['hp', 'armor', 'regen', 'moveSpeed'].forEach(k => { if (!isFinite(cfg.player[k]) || cfg.player[k] < 0) cfg.player[k] = d.player[k]; });
+  if (!isFinite(cfg.gate.interval) || cfg.gate.interval < 2) cfg.gate.interval = d.gate.interval;
+}
+
 function rebuildCfg() {
   cfg = deepMerge(deepClone(DEFAULT), OVER || {});
   cfg.tune = Object.assign({}, DEFAULT.tuneDefaults, cfg.tune || {});
+  sanitizeCfg();
   recompute();
   if (G.stats) G.player.hp = Math.min(G.player.hp, G.stats.hpMax);
   if (G.state === 'lobby') renderLobby();
@@ -1510,6 +1575,7 @@ window.__TEST__ = {
   selectLevel: (n) => { G.selectedLevel = clamp(n | 0, 1, nextLevel()); renderLobby(); },
   setName: (v) => { saveName(v); renderLobby(); },
   setAvatar: (i) => { SAVE.avatar = clamp(i | 0, 0, 7); saveGame(); renderLobby(); },
+  rune: (id) => { const r = cfg.runes.find(x => x.id === id); if (!r) return 'no-rune'; G.mods.stage.push({ id: r.id, name: r.name, fx: r.fx, desc: r.desc }); G.stageRunes.push({ id: r.id, name: r.name, fx: r.fx, desc: r.desc }); recompute(); return r.name; },
   enterLobby: (o) => enterLobby(o || {}),
   enemies: () => G.enemies.filter(e => !e.dead && e.mesh).map(e => ({ id: e.type.id, x: +e.mesh.position.x.toFixed(2), z: +e.mesh.position.z.toFixed(2), hp: Math.round(e.hp) })),
   killAll: () => { G.enemies.slice().forEach(e => damageEnemy(e, 999999)); return G.kills; },
@@ -1519,12 +1585,14 @@ window.__TEST__ = {
   enhance: id => enhanceWeapon(id),
   equip: id => equipWeapon(id),
   save: () => JSON.parse(JSON.stringify(SAVE)),
+  cam: () => ({ x: +camera.position.x.toFixed(2), y: +camera.position.y.toFixed(2), z: +camera.position.z.toFixed(2), px: +playerGroup.position.x.toFixed(2), pz: +playerGroup.position.z.toFixed(2) }),
   grant: (id, grade) => { SAVE.weapons[id] = clamp(grade || 0, 0, 6); saveGame(); renderLobby(); },
   resetSave: () => { SAVE = deepClone(SAVE_DEFAULT); saveGame(); G.selectedLevel = 1; G.lastPull = null; enterLobby({ tab: 'adventure' }); return SAVE; },
   levels: () => ({ cleared: SAVE.cleared, next: nextLevel(), stacks: gachaStacks(), rates: gachaRates() })
 };
 
 /* ---------------- 启动 ---------------- */
+sanitizeCfg();
 $('lbProfile').onclick = () => { G.lobbyTab = 'profile'; renderLobby(); };
 document.querySelectorAll('#lobby .lb-tabs button').forEach(b => { b.onclick = () => { G.lobbyTab = b.dataset.tab; renderLobby(); }; });
 recompute();
