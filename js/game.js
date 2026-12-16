@@ -243,7 +243,7 @@ const weaponMats = {};
 const G = {
   state: 'lobby',          // lobby(大厅) | run
   overlayOpen: false,
-  lobbyTab: 'adventure', selectedLevel: 1, lobbyBanner: null, lastPull: null,
+  lobbyTab: 'home', selectedLevel: 1, lobbyBanner: null, lastPull: null, resultType: null, resultData: null,
   time: 0, frame: 0, errors: [],
   level: 1, zone: 0,       // level=第几关(1起)；zone=主题索引=(level-1)%5
   zoneTime: 0, zoneLimit: 0,
@@ -366,6 +366,7 @@ function bossHpFor(level) {
 function startLevel(level) {
   level = Math.max(1, level | 0);
   hideOverlay();
+  hideResult();
   $('lobby').classList.add('hidden');
   $('hud').classList.remove('hidden');
   G.state = 'run';
@@ -796,36 +797,31 @@ function hurtPlayer(amount, isBoss) {
 
 function die() {
   G.player.hp = 0;
-  const gained = Math.round(G.gold);
+  const lv = G.level, gold = Math.round(G.gold), kills = G.kills, time = Math.round(G.runTime);
+  const eq = equippedWeapon();
   settleRunGold();
-  G.deathGold = gained;
-  enterLobby({
-    tab: 'adventure', selected: G.level,
-    banner: { type: 'fail', title: `${levelName(G.level)} 挑战失败`, text: `击杀 ${G.kills} · 金币 +${gained} 已入账 · 可先强化武器再挑战` }
-  });
+  G.deathGold = gold;
+  showResult('fail', { level: lv, milestone: isMilestone(lv), gold, kills, time, weapon: weaponLabel(eq) });
 }
 
-/* ---------------- 通关结算（回到大厅） ---------------- */
+/* ---------------- 通关结算（停在结算界面，由玩家选择 返回大厅 / 继续下一关） ---------------- */
 function clearLevel() {
   if (G.clearDone) return;
   G.clearDone = true;
-  const lv = G.level;
-  const milestone = isMilestone(lv);
+  const lv = G.level, milestone = isMilestone(lv);
   const gems = milestone ? cfg.levels.diamondMilestone : cfg.levels.diamondNormal;
-  const gold = Math.round(G.gold);
+  const gold = Math.round(G.gold), kills = G.kills, time = Math.round(G.runTime);
+  const eq = equippedWeapon();
   try {
     SAVE.diamonds += gems;
     SAVE.cleared = Math.max(SAVE.cleared, lv);
     SAVE.gold += G.gold; G.gold = 0;
     saveGame();
     G.player.hp = Math.max(G.player.hp, 1);
-    enterLobby({
-      tab: 'adventure', selected: nextLevel(),
-      banner: { type: 'ok', title: `${levelName(lv)} 通关！`, text: `获得 ${gems} 钻石${milestone ? '（5 的倍数关奖励）' : ''} · 本关金币 +${gold}${milestone ? ' · 强化关难度+20%' : ''}` }
-    });
+    showResult('clear', { level: lv, milestone, gems, gold, kills, time, weapon: weaponLabel(eq) });
   } catch (err) {
     G.errors.push('clearLevel: ' + (err && err.stack || err));
-    try { hideOverlay(); G.state = 'lobby'; enterLobby({ tab: 'adventure', selected: Math.min(nextLevel(), lv + 1), banner: { type: 'ok', title: `${levelName(lv)} 通关！`, text: `获得 ${gems} 钻石` } }); } catch (e2) { G.state = 'lobby'; G.overlayOpen = false; }
+    try { showResult('clear', { level: lv, milestone, gems, gold, kills, time, weapon: weaponLabel(eq) }); } catch (e2) { G.state = 'lobby'; G.overlayOpen = false; }
   }
 }
 
@@ -841,7 +837,7 @@ function hideOverlay() {
   G.overlayOpen = false;
 }
 
-/* ---------------- 大厅（独立界面：角色站厅 + 冒险/武器/抽奖/角色 标签页） ---------------- */
+/* ---------------- 大厅（主界面 + 底部导航切独立界面） ---------------- */
 function gachaStacks() { return Math.min(cfg.gacha.maxStacks, Math.floor((SAVE.cleared || 0) / (cfg.levels.milestone || 5))); }
 function gachaRates() {
   const b = cfg.gacha.base, p = cfg.gacha.per5, st = gachaStacks();
@@ -863,14 +859,16 @@ function weaponPreview(def, grade) {
 function nextLevel() { return (SAVE.cleared | 0) + 1; }
 function currentAvatar() { return (cfg.profile.avatars || [])[clamp(SAVE.avatar | 0, 0, (cfg.profile.avatars || []).length - 1)] || { icon: '🗡️', bg: '#2f7bff' }; }
 const escHtml = v => String(v == null ? '' : v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+function weaponLabel(eq) { return eq.def.name + ' · ' + GRADE_NAMES[eq.grade]; }
 
 function enterLobby(opts = {}) {
   G.state = 'lobby';
   G.overlayOpen = false;
   hideOverlay();
+  hideResult();
   $('hud').classList.add('hidden');
   $('lobby').classList.remove('hidden');
-  G.lobbyTab = opts.tab || G.lobbyTab || 'adventure';
+  G.lobbyTab = opts.tab || 'home';
   if (opts.selected) G.selectedLevel = clamp(opts.selected | 0, 1, nextLevel());
   if (!G.selectedLevel) G.selectedLevel = nextLevel();
   G.lobbyBanner = opts.banner || null;
@@ -878,7 +876,7 @@ function enterLobby(opts = {}) {
   renderLobby();
 }
 // 兼容旧调用
-function showLobby() { enterLobby({ tab: G.lobbyTab || 'adventure' }); }
+function showLobby() { enterLobby({ tab: 'home' }); }
 
 function renderLobby() {
   const nl = nextLevel();
@@ -889,18 +887,45 @@ function renderLobby() {
   $('lbAvatar').style.background = av.bg;
   setText('lbGold', Math.round(SAVE.gold));
   setText('lbDia', Math.round(SAVE.diamonds));
-  document.querySelectorAll('#lobby .lb-tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === G.lobbyTab));
+  const tab = G.lobbyTab || 'home';
+  document.querySelectorAll('#lbNav button').forEach(b => b.classList.toggle('on', b.dataset.tab === tab));
   const bn = $('lbBanner');
-  if (G.lobbyBanner) {
+  if (G.lobbyBanner && tab === 'home') {
     bn.className = 'lb-banner ' + (G.lobbyBanner.type === 'fail' ? 'fail' : 'ok');
     bn.innerHTML = `<b>${G.lobbyBanner.title}</b><span>${G.lobbyBanner.text}</span>`;
   } else bn.className = 'lb-banner hidden';
-  const panel = $('lbPanel');
-  if (G.lobbyTab === 'adventure') panel.innerHTML = adventureHtml(nl);
-  else if (G.lobbyTab === 'weapons') panel.innerHTML = weaponsHtml();
-  else if (G.lobbyTab === 'gacha') panel.innerHTML = gachaHtml();
-  else panel.innerHTML = profileHtml();
+  const view = $('lbView');
+  view.className = 'lb-view' + (tab === 'home' ? '' : ' sheet-view');
+  view.scrollTop = 0;
+  if (tab === 'home') view.innerHTML = homeHtml(nl);
+  else if (tab === 'adventure') view.innerHTML = `<div class="sheet-head"><div class="sh-t">选择关卡</div><div class="sh-s">已通过 ${SAVE.cleared} 关 · 可挑战到 ${levelName(nl)}</div></div>` + adventureHtml(nl);
+  else if (tab === 'weapons') view.innerHTML = `<div class="sheet-head"><div class="sh-t">选择武器</div><div class="sh-s">5 种武器 × 7 品阶 · 金币强化</div></div>` + weaponsHtml();
+  else if (tab === 'gacha') view.innerHTML = `<div class="sheet-head"><div class="sh-t">抽取武器</div><div class="sh-s">钻石抽奖 · 每通过 5 关概率累计上调</div></div>` + gachaHtml();
+  else view.innerHTML = `<div class="sheet-head"><div class="sh-t">角色</div><div class="sh-s">昵称 / 头像 / 存档</div></div>` + profileHtml();
   bindLobby();
+}
+
+/* ----- 主界面 ----- */
+function homeHtml(nl) {
+  const sel = nl;
+  const ms = isMilestone(sel);
+  const eq = equippedWeapon(), eqv = weaponPreview(eq.def, eq.grade);
+  const dur = cfg.levels.durationCycle[(sel - 1) % cfg.levels.durationCycle.length];
+  return `<div class="home-wrap">
+    <div class="home-spacer"></div>
+    <div class="home-card">
+      <div class="hc-eyebrow">下一关</div>
+      <div class="hc-title">${levelName(sel)} ${ms ? '<span class="tag-hard">强化关 · 难度+20%</span>' : ''}</div>
+      <div class="hc-sub">主题「${cfg.zones[(sel - 1) % cfg.zones.length].name}」 · 通关 <b>${ms ? cfg.levels.diamondMilestone : cfg.levels.diamondNormal} 钻石</b> · 约 ${Math.round(dur / 60 * 10) / 10} 分钟</div>
+      <div class="hc-row"><span>${eq.def.name} <b class="gtext ${gradeClass(eq.grade)}">${GRADE_NAMES[eq.grade]}</b> · DPS <b>${eqv.dps}</b></span><span>已通过 <b>${SAVE.cleared}</b> 关</span></div>
+      <div class="ov-row" style="margin-top:10px"><button class="btn primary big" id="home_start">进入 ${levelName(sel)} →</button></div>
+      <button class="btn small hc-more" data-go="adventure">选择其他关卡</button>
+      <div class="home-quick">
+        <button class="btn small" data-go="weapons">🔫 强化武器</button>
+        <button class="btn small" data-go="gacha">🎁 抽武器</button>
+      </div>
+    </div>
+  </div>`;
 }
 
 function adventureHtml(nl) {
@@ -919,7 +944,7 @@ function adventureHtml(nl) {
     </div>
     <div class="sec-title">选择关卡（已通过 ${SAVE.cleared} 关 · 可挑战到 ${levelName(nl)}）</div>
     <div class="lvchips">${chips}</div>
-    <div class="ov-note" style="margin-top:6px">重复通关同样发放钻石；每 5 关为强化关：敌人 +20%，通关 100 钻石。</div>
+    <div class="ov-note" style="margin-top:4px">重复通关同样发放钻石；每 5 关为强化关：敌人 +20%，通关 100 钻石。</div>
     <div class="sec-title">当前装备</div>
     <div class="weapon-strip">
       <span>${eq.def.name} <b class="gtext ${gradeClass(eq.grade)}">${GRADE_NAMES[eq.grade]}</b></span>
@@ -927,7 +952,7 @@ function adventureHtml(nl) {
       ${eq.def.pierce ? `<span>穿透 <b>${eq.def.pierce}</b></span>` : ''}${eq.def.pellets > 1 ? `<span>弹丸 <b>${eq.def.pellets}</b></span>` : ''}
     </div>
     <div class="ov-row" style="margin-top:12px"><button class="btn primary big" id="lb_start">进入 ${levelName(sel)} →</button></div>
-    <div class="ov-note">提示：先去「武器」用金币强化、去「抽奖」用钻石抽高阶武器，再进关更稳。</div>`;
+    <div class="ov-note">提示：先去「选择武器」用金币强化、去「抽取武器」用钻石抽高阶武器，再进关更稳。</div>`;
 }
 
 function weaponsHtml() {
@@ -973,7 +998,7 @@ function gachaHtml() {
       <div class="pr-h" style="margin-bottom:8px">当前概率（已通过 ${SAVE.cleared} 关 · 每 5 关升 1 层 · ${st}/${cfg.gacha.maxStacks} 层）</div>
       <div class="rates">${rateRows}</div>
       <div class="ov-row"><button class="btn" id="gacha1">单抽 200 💎</button><button class="btn primary" id="gacha10">十连 1800 💎</button></div>
-      <div class="ov-note" style="margin-top:6px">每通过 5 关：蓝 +2%、紫 +1%、橙 +0.5%、红 +0.3%、七彩 +0.1%，全部从白色里扣。暗金 0.001% 也可直接抽出（极低）。更额外：<b>${st}</b> 层加成已生效。</div>
+      <div class="ov-note" style="margin-top:6px">每通过 5 关：蓝 +2%、紫 +1%、橙 +0.5%、红 +0.3%、七彩 +0.1%，全部从白色里扣；暗金 0.001% 固定。当前已生效 <b>${st}</b> 层。</div>
     </div>${res}
     ${G.lastPull ? '' : '<div class="ov-note" style="margin-top:10px">抽到更高品阶会直接替换；相同或更低折算为金币。</div>'}`;
 }
@@ -1000,21 +1025,23 @@ function profileHtml() {
 }
 
 function bindLobby() {
-  const panel = $('lbPanel');
-  panel.querySelectorAll('[data-lv]').forEach(el => { el.onclick = () => { G.selectedLevel = +el.dataset.lv; renderLobby(); }; });
-  const sb = $('lb_start'); if (sb) sb.onclick = () => { startLevel(clamp(G.selectedLevel || nextLevel(), 1, nextLevel())); };
-  panel.querySelectorAll('[data-equip]').forEach(el => { el.onclick = () => equipWeapon(el.dataset.equip); });
-  panel.querySelectorAll('[data-enh]').forEach(el => { el.onclick = () => enhanceWeapon(el.dataset.enh); });
+  const view = $('lbView');
+  view.querySelectorAll('[data-go]').forEach(el => { el.onclick = () => { G.lobbyTab = el.dataset.go; renderLobby(); }; });
+  const hs = $('home_start'); if (hs) hs.onclick = () => startLevel(nextLevel());
+  view.querySelectorAll('[data-lv]').forEach(el => { el.onclick = () => { G.selectedLevel = +el.dataset.lv; renderLobby(); }; });
+  const sb = $('lb_start'); if (sb) sb.onclick = () => startLevel(clamp(G.selectedLevel || nextLevel(), 1, nextLevel()));
+  view.querySelectorAll('[data-equip]').forEach(el => { el.onclick = () => equipWeapon(el.dataset.equip); });
+  view.querySelectorAll('[data-enh]').forEach(el => { el.onclick = () => enhanceWeapon(el.dataset.enh); });
   const g1 = $('gacha1'); if (g1) g1.onclick = () => doGacha(1);
   const g10 = $('gacha10'); if (g10) g10.onclick = () => doGacha(10);
-  const ns = $('lbNameSave'); if (ns) ns.onclick = () => { saveName($('lbNameInput').value); G.lobbyBanner = { type: 'ok', title: '昵称已保存', text: '你好，' + SAVE.name }; renderLobby(); };
-  const ni = $('lbNameInput'); if (ni) ni.onkeydown = e => { if (e.key === 'Enter') { saveName(ni.value); G.lobbyBanner = { type: 'ok', title: '昵称已保存', text: '你好，' + SAVE.name }; renderLobby(); } };
-  panel.querySelectorAll('[data-av]').forEach(el => { el.onclick = () => { SAVE.avatar = +el.dataset.av; saveGame(); renderLobby(); }; });
+  const ns = $('lbNameSave'); if (ns) ns.onclick = () => { saveName($('lbNameInput').value); G.lobbyBanner = { type: 'ok', title: '昵称已保存', text: '你好，' + SAVE.name }; G.lobbyTab = 'home'; renderLobby(); };
+  const ni = $('lbNameInput'); if (ni) ni.onkeydown = e => { if (e.key === 'Enter') { saveName(ni.value); G.lobbyBanner = { type: 'ok', title: '昵称已保存', text: '你好，' + SAVE.name }; G.lobbyTab = 'home'; renderLobby(); } };
+  view.querySelectorAll('[data-av]').forEach(el => { el.onclick = () => { SAVE.avatar = +el.dataset.av; saveGame(); renderLobby(); }; });
   const tn = $('lbTuner'); if (tn) tn.onclick = () => toggleTuner();
   const rs = $('lbReset'); if (rs) rs.onclick = () => {
     if (!confirm('重置存档：清空金币/钻石/武器/关卡进度/昵称头像，恢复初始 100000 钻石？')) return;
     SAVE = deepClone(SAVE_DEFAULT); saveGame(); G.selectedLevel = 1; G.lastPull = null;
-    enterLobby({ tab: 'adventure', banner: { type: 'ok', title: '存档已重置', text: '已恢复 100,000 钻石与初始武器' } });
+    enterLobby({ tab: 'home', banner: { type: 'ok', title: '存档已重置', text: '已恢复 100,000 钻石与初始武器' } });
   };
 }
 
@@ -1074,6 +1101,78 @@ function doGacha(n) {
   G.lobbyBanner = null;
   G.lobbyTab = 'gacha';
   renderLobby();
+  viewScrollTop();
+}
+function viewScrollTop() { const v = $('lbView'); if (v) v.scrollTop = 0; }
+
+/* ---------------- 结算界面（打完 Boss 停留在此：返回大厅 / 继续下一关） ---------------- */
+function showResult(type, data) {
+  G.state = 'result';
+  G.resultType = type;
+  G.resultData = data;
+  hideOverlay();
+  $('lobby').classList.add('hidden');
+  $('hud').classList.add('hidden');
+  $('result').classList.remove('hidden');
+  renderResult();
+}
+function hideResult() {
+  $('result').classList.add('hidden');
+  G.resultType = null;
+  G.resultData = null;
+}
+function renderResult() {
+  const d = G.resultData || {}, type = G.resultType;
+  const el = $('result');
+  if (type === 'clear') {
+    const nextLv = d.level + 1;
+    const nextMs = isMilestone(nextLv);
+    el.innerHTML = `<div class="rs-wrap">
+      <div class="rs-badge ok">通关</div>
+      <div class="rs-title">${levelName(d.level)} 通关！</div>
+      <div class="rs-sub">${d.milestone ? '强化关（敌人 +20%）· 抽奖概率累计 +1 层' : '普通关'}</div>
+      <div class="rs-rewards">
+        <div class="rs-rw dia"><span>钻石</span><b>+${d.gems}</b></div>
+        <div class="rs-rw gold"><span>金币</span><b>+${d.gold}</b></div>
+      </div>
+      <div class="rs-stats">
+        <div><span>击杀</span><b>${d.kills}</b></div>
+        <div><span>用时</span><b>${d.time}s</b></div>
+        <div><span>武器</span><b>${escHtml(d.weapon)}</b></div>
+      </div>
+      <div class="rs-next">下一关：<b>${levelName(nextLv)}</b>${nextMs ? ' <span class="tag-hard">强化关 +20%</span>' : ''}<br><span>通关奖励 ${nextMs ? 100 : 50} 钻石 · 主题「${cfg.zones[(nextLv - 1) % cfg.zones.length].name}」</span></div>
+      <div class="rs-btns">
+        <button class="btn primary big" id="rs_continue">继续挑战 ${levelName(nextLv)} →</button>
+        <button class="btn" id="rs_lobby">返回大厅</button>
+      </div>
+      <div class="ov-note">返回大厅可先用金币强化武器 / 用钻石抽武器，再继续。</div>
+    </div>`;
+    $('rs_continue').onclick = () => { hideResult(); startLevel(nextLv); };
+    $('rs_lobby').onclick = () => { hideResult(); enterLobby({ tab: 'home', banner: { type: 'ok', title: `${levelName(d.level)} 通关！`, text: `+${d.gems} 钻石 · +${d.gold} 金币` } }); };
+  } else {
+    const lv = d.level, ms = isMilestone(lv);
+    el.innerHTML = `<div class="rs-wrap">
+      <div class="rs-badge fail">失败</div>
+      <div class="rs-title">${levelName(lv)} 挑战失败</div>
+      <div class="rs-sub">${ms ? '强化关（敌人 +20%）· ' : ''}本关金币已入账</div>
+      <div class="rs-rewards">
+        <div class="rs-rw gold"><span>金币</span><b>+${d.gold}</b></div>
+        <div class="rs-rw"><span>钻石</span><b>+0</b></div>
+      </div>
+      <div class="rs-stats">
+        <div><span>击杀</span><b>${d.kills}</b></div>
+        <div><span>用时</span><b>${d.time}s</b></div>
+        <div><span>武器</span><b>${escHtml(d.weapon)}</b></div>
+      </div>
+      <div class="rs-next">提示：回大厅强化武器、抽更高品阶武器后再来会轻松很多。${ms ? '<br><span>本关为强化关（难度 +20%），通关可得 100 钻石。</span>' : ''}</div>
+      <div class="rs-btns">
+        <button class="btn primary big" id="rs_retry">重新挑战 ${levelName(lv)} →</button>
+        <button class="btn" id="rs_lobby">返回大厅</button>
+      </div>
+    </div>`;
+    $('rs_retry').onclick = () => { hideResult(); startLevel(lv); };
+    $('rs_lobby').onclick = () => { hideResult(); enterLobby({ tab: 'home', banner: { type: 'fail', title: `${levelName(lv)} 挑战失败`, text: `金币 +${d.gold} 已入账 · 去强化武器再战` } }); };
+  }
 }
 
 /* ---------------- HUD ---------------- */
@@ -1428,7 +1527,7 @@ function showPause() {
   $('pz_restart').onclick = () => { hideOverlay(); startLevel(G.level); };
   $('pz_hall').onclick = () => {
     const g = Math.round(G.gold); settleRunGold();
-    enterLobby({ tab: 'adventure', selected: G.level, banner: { type: 'ok', title: `${levelName(G.level)} 中途退出`, text: `本关金币 +${g} 已入账 · 可在大厅强化后再来` } });
+    enterLobby({ tab: 'home', selected: G.level, banner: { type: 'ok', title: `${levelName(G.level)} 中途退出`, text: `本关金币 +${g} 已入账 · 可在大厅强化后再来` } });
   };
   $('pz_tuner').onclick = () => toggleTuner();
 }
@@ -1555,6 +1654,7 @@ window.__TEST__ = {
     kills: G.kills, runGold: Math.round(G.gold), gold: Math.round(SAVE.gold), diamonds: Math.round(SAVE.diamonds),
     dice: G.dice, cleared: SAVE.cleared, equipped: SAVE.equipped, weapons: JSON.parse(JSON.stringify(SAVE.weapons)),
     name: SAVE.name, avatar: SAVE.avatar, lobbyTab: G.lobbyTab, selected: G.selectedLevel, lastPull: G.lastPull ? G.lastPull.results.length : 0,
+    result: G.resultType, resultData: G.resultData ? { level: G.resultData.level, gems: G.resultData.gems, gold: G.resultData.gold } : null,
     banner: G.lobbyBanner ? (G.lobbyBanner.title + ' | ' + G.lobbyBanner.text) : null,
     enemies: G.enemies.filter(e => !e.dead).length, bullets: G.bullets.filter(b => b.active).length,
     boss: G.boss ? { name: G.boss.name, hp: Math.round(G.boss.hp), hpMax: Math.round(G.boss.hpMax), x: +G.boss.mesh.position.x.toFixed(2) } : null,
@@ -1572,8 +1672,10 @@ window.__TEST__ = {
   hurt: n => hurtPlayer(n, false),
   killBoss: () => { if (G.boss) { G.boss.hp = 0; bossDie(); } },
   hideOverlay: () => hideOverlay(),
-  lobby: () => enterLobby({ tab: G.lobbyTab }),
+  lobby: () => enterLobby({ tab: 'home' }),
   tab: (t) => { G.lobbyTab = t; renderLobby(); },
+  next: () => { if (G.resultType === 'clear') { const lv = G.resultData.level + 1; hideResult(); startLevel(lv); } else if (G.resultType === 'fail') { const lv = G.resultData.level; hideResult(); startLevel(lv); } },
+  toLobby: () => { const d = G.resultData; const t = G.resultType; hideResult(); enterLobby({ tab: 'home', banner: t === 'clear' ? { type: 'ok', title: `${levelName(d.level)} 通关！`, text: `+${d.gems} 钻石 · +${d.gold} 金币` } : { type: 'fail', title: `${levelName(d.level)} 挑战失败`, text: `金币 +${d.gold} 已入账` } }); },
   selectLevel: (n) => { G.selectedLevel = clamp(n | 0, 1, nextLevel()); renderLobby(); },
   setName: (v) => { saveName(v); renderLobby(); },
   setAvatar: (i) => { SAVE.avatar = clamp(i | 0, 0, 7); saveGame(); renderLobby(); },
@@ -1589,16 +1691,16 @@ window.__TEST__ = {
   save: () => JSON.parse(JSON.stringify(SAVE)),
   cam: () => ({ x: +camera.position.x.toFixed(2), y: +camera.position.y.toFixed(2), z: +camera.position.z.toFixed(2), px: +playerGroup.position.x.toFixed(2), pz: +playerGroup.position.z.toFixed(2) }),
   grant: (id, grade) => { SAVE.weapons[id] = clamp(grade || 0, 0, 6); saveGame(); renderLobby(); },
-  resetSave: () => { SAVE = deepClone(SAVE_DEFAULT); saveGame(); G.selectedLevel = 1; G.lastPull = null; enterLobby({ tab: 'adventure' }); return SAVE; },
+  resetSave: () => { SAVE = deepClone(SAVE_DEFAULT); saveGame(); G.selectedLevel = 1; G.lastPull = null; enterLobby({ tab: 'home' }); return SAVE; },
   levels: () => ({ cleared: SAVE.cleared, next: nextLevel(), stacks: gachaStacks(), rates: gachaRates() })
 };
 
 /* ---------------- 启动 ---------------- */
 sanitizeCfg();
 $('lbProfile').onclick = () => { G.lobbyTab = 'profile'; renderLobby(); };
-document.querySelectorAll('#lobby .lb-tabs button').forEach(b => { b.onclick = () => { G.lobbyTab = b.dataset.tab; renderLobby(); }; });
+document.querySelectorAll('#lbNav button').forEach(b => { b.onclick = () => { G.lobbyTab = b.dataset.tab; if (b.dataset.tab === 'home') G.lobbyBanner = G.lobbyBanner || null; renderLobby(); }; });
 recompute();
 G.player.hp = G.stats.hpMax;
 G.selectedLevel = nextLevel();
-enterLobby({ tab: 'adventure' });
+enterLobby({ tab: 'home' });
 requestAnimationFrame(loop);

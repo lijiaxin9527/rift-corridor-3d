@@ -42,7 +42,7 @@
       <div class="lb-avatar" id="lbAvatar">🗡️</div>
       <div class="lb-pinfo">
         <div class="lb-name" id="lbName">逐罪者</div>
-        <div class="lb-psub">点击编辑昵称 / 头像</div>
+        <div class="lb-psub">点击查看 / 编辑角色</div>
       </div>
     </div>
     <div class="lb-cur">
@@ -51,16 +51,18 @@
     </div>
   </div>
   <div class="lb-banner hidden" id="lbBanner"></div>
-  <div class="lb-bottom">
-    <div class="lb-tabs">
-      <button data-tab="adventure" class="on">冒险</button>
-      <button data-tab="weapons">武器</button>
-      <button data-tab="gacha">抽奖</button>
-      <button data-tab="profile">角色</button>
-    </div>
-    <div class="lb-panel" id="lbPanel"></div>
+  <div class="lb-view" id="lbView"></div>
+  <div class="lb-nav" id="lbNav">
+    <button data-tab="home" class="on"><i>🏠</i><span>主界面</span></button>
+    <button data-tab="adventure"><i>🗺️</i><span>选择关卡</span></button>
+    <button data-tab="weapons"><i>🔫</i><span>选择武器</span></button>
+    <button data-tab="gacha"><i>🎁</i><span>抽取武器</span></button>
+    <button data-tab="profile"><i>👤</i><span>角色</span></button>
   </div>
 </div>
+
+<!-- 结算界面 -->
+<div id="result" class="hidden"></div>
 
 <!-- 暂停等覆盖层 -->
 <div id="overlay" class="hidden"><div id="overlayBox"></div></div>
