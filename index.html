@@ -27,14 +27,42 @@
     <div class="prog"><i id="progFill"></i></div>
     <div id="bossBar" class="bossbar hidden"><b id="bossName"></b><div><i id="bossFill"></i></div></div>
   </div>
-  <div id="toast"></div>
   <div id="gateBanner" class="hidden"></div>
   <div id="holyBtn" class="hidden">圣洁 E</div>
   <div id="rerollBtn" class="hidden">重随门 (骰 0)</div>
   <div id="hint">拖动屏幕左右移动 · 自动射击 · E 放圣洁</div>
 </div>
 
-<!-- 覆盖层（标题/商店/符文/暂停/结算等） -->
+<div id="toast"></div>
+
+<!-- 大厅（独立界面） -->
+<div id="lobby" class="hidden">
+  <div class="lb-top">
+    <div class="lb-profile" id="lbProfile">
+      <div class="lb-avatar" id="lbAvatar">🗡️</div>
+      <div class="lb-pinfo">
+        <div class="lb-name" id="lbName">逐罪者</div>
+        <div class="lb-psub">点击编辑昵称 / 头像</div>
+      </div>
+    </div>
+    <div class="lb-cur">
+      <span>金币 <b id="lbGold">0</b></span>
+      <span>钻石 <b id="lbDia">0</b></span>
+    </div>
+  </div>
+  <div class="lb-banner hidden" id="lbBanner"></div>
+  <div class="lb-bottom">
+    <div class="lb-tabs">
+      <button data-tab="adventure" class="on">冒险</button>
+      <button data-tab="weapons">武器</button>
+      <button data-tab="gacha">抽奖</button>
+      <button data-tab="profile">角色</button>
+    </div>
+    <div class="lb-panel" id="lbPanel"></div>
+  </div>
+</div>
+
+<!-- 暂停等覆盖层 -->
 <div id="overlay" class="hidden"><div id="overlayBox"></div></div>
 
 <!-- 调参面板 -->

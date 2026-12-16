@@ -7,6 +7,17 @@
 window.KD = {
   meta: { name: "裂廊 3D · 白盒", version: "0.2.0", storageKey: "rift3d_save_v2" },
 
+  /* ---------- 玩家档案（大厅头像 + 昵称） ---------- */
+  profile: {
+    defaultName: "逐罪者",
+    avatars: [
+      { icon: "🗡️", bg: "#2f7bff" }, { icon: "🛡️", bg: "#3fa89f" },
+      { icon: "🔥", bg: "#c2482f" }, { icon: "❄️", bg: "#3b7fc4" },
+      { icon: "⚡", bg: "#b08a1f" }, { icon: "🌙", bg: "#5b4bb0" },
+      { icon: "👑", bg: "#a8791f" }, { icon: "💀", bg: "#5b6472" }
+    ]
+  },
+
   /* ---------- 存档初始值 ---------- */
   save: {
     startGold: 0,
@@ -79,10 +90,10 @@ window.KD = {
   },
   weapons: [
     { id: "pistol",  name: "制式手枪", desc: "均衡 · 单发",          dmg: 30, fr: 4.0, pierce: 0, pellets: 1, spread: 0.00, color: 0xe8eefc },
-    { id: "rifle",   name: "突击步枪", desc: "高射速",               dmg: 23, fr: 5.4, pierce: 0, pellets: 1, spread: 0.02, color: 0x4fa8ff },
-    { id: "shotgun", name: "霰弹枪",   desc: "3 发扇形散射",          dmg: 16, fr: 2.4, pierce: 0, pellets: 3, spread: 0.14, color: 0xff9f43 },
+    { id: "rifle",   name: "突击步枪", desc: "高射速",               dmg: 23, fr: 5.4, pierce: 0, pellets: 1, spread: 0.012, color: 0x4fa8ff },
+    { id: "shotgun", name: "霰弹枪",   desc: "3 发扇形散射",          dmg: 16, fr: 2.4, pierce: 0, pellets: 3, spread: 0.05, color: 0xff9f43 },
     { id: "laser",   name: "激光步枪", desc: "自带 2 穿透",           dmg: 32, fr: 3.2, pierce: 2, pellets: 1, spread: 0.00, color: 0xb06bff },
-    { id: "gatling", name: "加特林",   desc: "超高射速 · 散射",       dmg: 14, fr: 8.0, pierce: 0, pellets: 1, spread: 0.09, color: 0xff4d5a }
+    { id: "gatling", name: "加特林",   desc: "超高射速 · 散射",       dmg: 14, fr: 8.0, pierce: 0, pellets: 1, spread: 0.04, color: 0xff4d5a }
   ],
 
   /* ---------- 武器强化（金币，永久） ---------- */
@@ -96,20 +107,20 @@ window.KD = {
     singleCost: 200,
     tenCost: 1800,
     // 基准概率（%）：合计 100，暗金 0（暗金只能强化上去）
-    base: { white: 61.9, blue: 20, purple: 10, orange: 5, red: 3, rainbow: 0.1, darkgold: 0 },
+    base: { white: 83.689, blue: 10, purple: 5, orange: 1, red: 0.3, rainbow: 0.01, darkgold: 0.001 },
     // 每通过 5 关，这些概率上调（从白色里扣），累计，最多 maxStacks 层
     per5: { blue: 2, purple: 1, orange: 0.5, red: 0.3, rainbow: 0.1 },
-    maxStacks: 15,
+    maxStacks: 21,
     // 抽到重复/不高于已拥有的品阶时，转化为金币
-    dupGold: [20, 60, 150, 300, 600, 1200, 0]
+    dupGold: [20, 60, 150, 300, 600, 1200, 5000]
   },
 
   /* ---------- 关卡递进 ---------- */
   levels: {
     durationCycle: [115, 120, 125, 130, 135],   // 第一关~第五关循环
     threatPerLevel: 1.15,                       // 普通关敌人强度递进
-    bossHpBase: 3000,
-    bossHpPerLevel: 1.15,
+    bossHpBase: 900,
+    bossHpPerLevel: 1.10,
     dmgPerLevel: 1.10,
     milestone: 5,                               // 每 5 关
     hardBonus: 1.20,                            // 难度 +20%
