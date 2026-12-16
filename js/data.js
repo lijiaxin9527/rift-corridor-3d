@@ -18,8 +18,8 @@ window.KD = {
   /* ---------- 门 ---------- */
   gate: {
     interval: 12,           // 秒
-    approach: 45,           // 出生深度
-    speed: 12,              // 向玩家移动速度
+    approach: 38,           // 出生深度
+    speed: 9,               // 向玩家移动速度
     diceStart: 2,
     stats: [
       { id: "dmg",   name: "力量", desc: "+5 伤害",      fx: { dmgFlat: 5 } },
@@ -138,6 +138,15 @@ window.KD = {
     { id: "gem_pierce",name:"穿透宝石",     desc: "+1 穿透",             price: 400, fx: { pierce: 1 } },
     { id: "gem_burst",name: "连发宝石",     desc: "+1 连发弹",           price: 450, fx: { burst: 1 } },
     { id: "gem_echo", name: "回响宝石",     desc: "回响延迟减半",         price: 450, fx: { echoDelayMult: 0.5 } }
+  ],
+
+  /* ---------- 武器升级（每关打完回大厅，用金币升，本局有效） ---------- */
+  weaponUpgrades: [
+    { id: "w_dmg",    name: "枪管强化", desc: "+3 伤害 / 级",     max: 6, costs: [60, 100, 150, 220, 300, 400], fx: { dmgFlat: 3 } },
+    { id: "w_fr",     name: "击发机构", desc: "+8% 射速 / 级",     max: 6, costs: [60, 100, 150, 220, 300, 400], fx: { frPct: 0.08 } },
+    { id: "w_pierce", name: "穿甲弹头", desc: "+1 穿透 / 级",     max: 3, costs: [120, 200, 320], fx: { pierce: 1 } },
+    { id: "w_side",   name: "双联装",   desc: "+1 侧炮对 / 级",   max: 2, costs: [180, 300], fx: { side: 1 } },
+    { id: "w_burst",  name: "连发机构", desc: "+1 连发弹 / 级",   max: 2, costs: [180, 300], fx: { burst: 1 } }
   ],
 
   economy: { bossGold: 200, shopSlots: 3, scrollReward: 1 },

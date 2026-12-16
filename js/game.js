@@ -56,10 +56,10 @@ canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); });
 renderer.setPixelRatio(Math.min(1.75, window.devicePixelRatio || 1));
 renderer.setClearColor(0x05070d, 1);
 const scene = new THREE.Scene();
-scene.fog = new THREE.Fog(0x05070d, 42, 150);
+scene.fog = new THREE.Fog(0x05070d, 55, 185);
 const camera = new THREE.PerspectiveCamera(58, 1, 0.1, 240);
-camera.position.set(0, 7.6, 23);
-camera.lookAt(0, 1.6, -8);
+camera.position.set(0, 6.6, 23);
+camera.lookAt(0, 2.2, -8);
 
 function resize() {
   const w = W(), h = H();
@@ -101,23 +101,21 @@ const LANES = 6;
     strip.position.set(s * 6.78, 3.4, -ZONE_LEN / 2 + 10); scene.add(strip);
   });
 
-  // 间隔拱门，提供纵深感
-  const archMat = new THREE.MeshStandardMaterial({ color: 0x14243c, roughness: 0.8, metalness: 0.25 });
-  const archGlow = new THREE.MeshBasicMaterial({ color: 0x2f7bff });
+  // 顶部不设任何横梁/拱顶（避免挡视野）；只保留两侧矮柱做纵深提示
+  const pillarMat = new THREE.MeshStandardMaterial({ color: 0x14243c, roughness: 0.8, metalness: 0.25 });
   for (let z = 4; z > -ZONE_LEN + 10; z -= 16) {
     [-1, 1].forEach(s => {
-      const pillar = new THREE.Mesh(new THREE.BoxGeometry(0.5, 6.4, 0.5), archMat);
-      pillar.position.set(s * (CORRIDOR_HALF + 0.35), 3.2, z); scene.add(pillar);
+      const pillar = new THREE.Mesh(new THREE.BoxGeometry(0.45, 2.6, 0.45), pillarMat);
+      pillar.position.set(s * (CORRIDOR_HALF + 1.0), 1.3, z); scene.add(pillar);
+      const cap = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.08, 0.5), new THREE.MeshBasicMaterial({ color: s < 0 ? 0x2f7bff : 0x7a5cff }));
+      cap.position.set(s * (CORRIDOR_HALF + 1.0), 2.64, z); scene.add(cap);
     });
-    const beam = new THREE.Mesh(new THREE.BoxGeometry(CORRIDOR_HALF * 2 + 0.9, 0.4, 0.5), archMat);
-    beam.position.set(0, 6.4, z); scene.add(beam);
-    const glow = new THREE.Mesh(new THREE.BoxGeometry(CORRIDOR_HALF * 2 - 0.6, 0.07, 0.12), archGlow);
-    glow.position.set(0, 6.16, z); scene.add(glow);
   }
 })();
 
 /* ---------------- 玩家 ---------------- */
 const playerGroup = new THREE.Group();
+const gunRefs = { main: null, sides: [] };
 (function buildPlayer() {
   const body = new THREE.Mesh(new THREE.BoxGeometry(1.1, 1.5, 0.9),
     new THREE.MeshStandardMaterial({ color: 0x67e8ff, emissive: 0x1d6f8f, emissiveIntensity: 0.8, roughness: 0.4, metalness: 0.4 }));
@@ -127,13 +125,31 @@ const playerGroup = new THREE.Group();
   head.position.y = 1.95; playerGroup.add(head);
   const gun = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.28, 1.5),
     new THREE.MeshStandardMaterial({ color: 0xdff2ff, emissive: 0x2f7bff, emissiveIntensity: 0.4, metalness: 0.7, roughness: 0.3 }));
-  gun.position.set(0.42, 1.25, -0.95); playerGroup.add(gun);
+  gun.position.set(0.42, 1.25, -0.95); playerGroup.add(gun); gunRefs.main = gun;
   const ring = new THREE.Mesh(new THREE.TorusGeometry(0.95, 0.06, 8, 32),
     new THREE.MeshBasicMaterial({ color: 0x67e8ff, transparent: true, opacity: 0.55 }));
   ring.rotation.x = Math.PI / 2; ring.position.y = 0.08; playerGroup.add(ring);
   playerGroup.position.set(0, 0, cfg.player.z);
   scene.add(playerGroup);
 })();
+
+// 武器随升级变化：伤害越高枪管越长；双联装/连发侧炮会真的多出枪管
+const sideGunGeo = new THREE.BoxGeometry(0.2, 0.2, 1.1);
+const sideGunMat = new THREE.MeshStandardMaterial({ color: 0xdff2ff, emissive: 0x2f7bff, emissiveIntensity: 0.55, metalness: 0.7, roughness: 0.3 });
+function syncGun(s) {
+  if (!s || !gunRefs.main) return;
+  const side = Math.min(2, s.side || 0);
+  while (gunRefs.sides.length > side) { const m = gunRefs.sides.pop(); playerGroup.remove(m); }
+  while (gunRefs.sides.length < side) {
+    const m = new THREE.Mesh(sideGunGeo, sideGunMat);
+    m.position.set(gunRefs.sides.length === 0 ? -0.62 : 0.68, 1.25, -0.85);
+    playerGroup.add(m); gunRefs.sides.push(m);
+  }
+  const k = clamp((s.dmg - 30) / 90, 0, 1);
+  gunRefs.main.scale.z = 1 + k * 1.7;
+  gunRefs.main.material.emissiveIntensity = 0.4 + k * 1.3;
+  gunRefs.main.material.color.setRGB(0.87 + k * 0.13, 0.95, 1.0);
+}
 
 /* ---------------- 武器/子弹/特效池 ---------------- */
 const bulletGeo = new THREE.BoxGeometry(0.22, 0.22, 1.1);
@@ -164,6 +180,7 @@ const G = {
   runTime: 0, bossesKilled: 0, seenZones: 0,
   deathStats: null,
   shopStock: [],
+  weaponLevels: {},
   tunerOpen: false,
   mode: 'normal',
   shake: 0, flash: 0
@@ -249,6 +266,7 @@ function startRun(mode) {
   G.mods = { meta: [], gate: [], items: [], carried: [], stage: [] };
   G.stageRunes = []; G.carriedRunes = [];
   G.banned = [];
+  G.weaponLevels = {}; G.ownedItems = {};
   G.player = { x: 0, hp: 1, iframes: 0, fireTimer: 0, regenTimer: 0, invuln: 0 };
   G.player.hp = cfg.player.hp;
   G.holyCd = 0; G.holyBuff = 0; G.blood = 0;
@@ -469,19 +487,35 @@ function fire() {
 }
 
 /* ---------------- 门（3D 实体二选一） ---------------- */
-function makeGateLabel(name, desc, color) {
-  const c = document.createElement('canvas'); c.width = 512; c.height = 160;
+function makeGatePanel(o, color, left, kindLabel) {
+  const c = document.createElement('canvas'); c.width = 640; c.height = 512;
   const g = c.getContext('2d');
-  g.fillStyle = 'rgba(6,12,22,0.92)';
-  g.strokeStyle = color; g.lineWidth = 6;
-  g.beginPath(); g.roundRect(6, 6, 500, 148, 18); g.fill(); g.stroke();
-  g.fillStyle = '#eaf6ff'; g.font = 'bold 54px "Noto Sans SC",sans-serif'; g.textAlign = 'center';
-  g.fillText(name, 256, 70);
-  g.fillStyle = '#9fb6d8'; g.font = '26px "Noto Sans SC",sans-serif';
-  g.fillText(desc, 256, 118);
+  g.fillStyle = 'rgba(6,12,24,0.88)';
+  g.beginPath(); g.roundRect(8, 8, 624, 496, 30); g.fill();
+  g.strokeStyle = color; g.lineWidth = 10;
+  g.beginPath(); g.roundRect(8, 8, 624, 496, 30); g.stroke();
+  g.fillStyle = color; g.font = 'bold 36px "Noto Sans SC",sans-serif'; g.textAlign = 'center';
+  g.fillText((left ? '← 左侧' : '右侧 →') + ' · ' + kindLabel, 320, 78);
+  g.fillStyle = '#eaf6ff'; g.font = 'bold 92px "Noto Sans SC",sans-serif';
+  g.fillText(o.name, 320, 215);
+  g.fillStyle = '#bfe8ff'; g.font = 'bold 42px "Noto Sans SC",sans-serif';
+  const desc = o.desc || '';
+  g.fillText(desc.slice(0, 16), 320, 305);
+  if (desc.length > 16) g.fillText(desc.slice(16, 32), 320, 362);
+  g.fillStyle = '#7f9ec4'; g.font = '28px "Noto Sans SC",sans-serif';
+  g.fillText('穿过这扇门即选择', 320, 445);
   const tex = new THREE.CanvasTexture(c);
   tex.anisotropy = 4;
   return tex;
+}
+
+function updateGateBanner() {
+  const b = $('gateBanner');
+  if (!G.activeGate) { b.classList.add('hidden'); return; }
+  const [a, c] = G.activeGate.panels.map(p => p.opt);
+  b.classList.remove('hidden');
+  b.innerHTML = `<div class="gp"><div class="dir">← 左侧</div><div class="gn">${a.name}</div><div class="gd">${a.desc || ''}</div></div>` +
+    `<div class="gp right"><div class="dir">右侧 →</div><div class="gn">${c.name}</div><div class="gd">${c.desc || ''}</div></div>`;
 }
 
 function buildGateOptions(kind) {
@@ -499,26 +533,25 @@ function createGate(kind) {
   const group = new THREE.Group();
   const opts = buildGateOptions(kind);
   const colors = [0x2f7bff, 0xff5fa8];
+  const kindLabel = kind === 'rune' ? '符文' : '属性强化';
   const panels = [];
   opts.forEach((o, i) => {
     const side = i === 0 ? -1 : 1;
-    const panel = new THREE.Mesh(new THREE.PlaneGeometry(5.7, 3.8),
-      new THREE.MeshBasicMaterial({ color: colors[i], transparent: true, opacity: 0.16, side: THREE.DoubleSide }));
-    panel.position.set(side * 3.1, 2.0, 0); group.add(panel);
-    const edge = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.PlaneGeometry(5.7, 3.8)),
+    const tex = makeGatePanel(o, i === 0 ? '#67e8ff' : '#ff9fd0', i === 0, kindLabel);
+    const panel = new THREE.Mesh(new THREE.PlaneGeometry(5.8, 4.6),
+      new THREE.MeshBasicMaterial({ map: tex, transparent: true, side: THREE.DoubleSide, depthWrite: false }));
+    panel.position.set(side * 3.1, 2.45, 0); group.add(panel);
+    const edge = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.PlaneGeometry(5.8, 4.6)),
       new THREE.LineBasicMaterial({ color: colors[i], transparent: true, opacity: 0.9 }));
     edge.position.copy(panel.position); group.add(edge);
-    const tex = makeGateLabel(o.name, o.desc, i === 0 ? '#67e8ff' : '#ff9fd0');
-    const label = new THREE.Mesh(new THREE.PlaneGeometry(5.4, 1.7),
-      new THREE.MeshBasicMaterial({ map: tex, transparent: true, side: THREE.DoubleSide }));
-    label.position.set(side * 3.1, 4.9, 0.05); group.add(label);
-    panels.push({ panel, edge, label, tex, opt: o, side });
+    panels.push({ panel, edge, tex, opt: o, side });
   });
   group.position.set(0, 0, -cfg.gate.approach);
   scene.add(group);
   G.activeGate = { group, panels, kind, z: -cfg.gate.approach };
   $('rerollBtn').classList.remove('hidden');
   updateRerollBtn();
+  updateGateBanner();
 }
 
 function updateRerollBtn() {
@@ -531,9 +564,10 @@ function updateRerollBtn() {
 
 function removeGate(g) {
   scene.remove(g.group);
-  g.panels.forEach(p => { p.tex.dispose(); p.panel.material.dispose(); p.edge.material.dispose(); p.label.material.dispose(); });
+  g.panels.forEach(p => { p.tex.dispose(); p.panel.material.dispose(); p.edge.material.dispose(); });
   G.activeGate = null;
   $('rerollBtn').classList.add('hidden');
+  updateGateBanner();
 }
 
 function rerollGate() {
@@ -542,16 +576,18 @@ function rerollGate() {
   G.dice--;
   const g = G.activeGate;
   const opts = buildGateOptions(g.kind);
+  const kindLabel = g.kind === 'rune' ? '符文' : '属性强化';
   g.panels.forEach((p, i) => {
     const o = opts[i];
     p.opt = o;
     p.tex.dispose();
-    p.tex = makeGateLabel(o.name, o.desc, i === 0 ? '#67e8ff' : '#ff9fd0');
-    p.label.material.map = p.tex;
-    p.label.material.needsUpdate = true;
+    p.tex = makeGatePanel(o, i === 0 ? '#67e8ff' : '#ff9fd0', i === 0, kindLabel);
+    p.panel.material.map = p.tex;
+    p.panel.material.needsUpdate = true;
   });
   addToast('已重随', '#9fd0ff');
   updateRerollBtn();
+  updateGateBanner();
 }
 
 function applyGateOption(opt) {
@@ -757,7 +793,7 @@ function showCarry() {
 
 function afterCarry() {
   if (G.endless) { showBoon(); return; }
-  if (G.zone + 1 < cfg.zones.length) { showShop(); return; }
+  if (G.zone + 1 < cfg.zones.length) { showHall(); return; }
   // 通关 Z5
   G.endlessAvailable = true;
   showWin();
@@ -772,35 +808,88 @@ function showBoon() {
   });
 }
 
-function afterBoon() { showShop(); }
+function afterBoon() { showHall(); }
 
-function showShop() {
+/* ---------------- 大厅 · 军械库（每关打完回来升级武器 / 买道具，再出发） ---------------- */
+function weaponLevel(id) { return G.weaponLevels[id] || 0; }
+
+function hallNextLabel() {
+  if (G.endless) {
+    if (G.zone + 1 < cfg.zones.length) return '出发 → ' + cfg.zones[G.zone + 1].name;
+    return '出发 → 无尽 ' + (G.cycle + 1) + ' 轮';
+  }
+  const next = cfg.zones[G.zone + 1];
+  return next ? '出发 → ' + next.name : '出发 → 终局';
+}
+
+function showHall() {
   const pool = cfg.items.filter(it => !G.ownedItems || !G.ownedItems[it.id]).sort(() => Math.random() - 0.5);
   G.shopStock = pool.slice(0, cfg.economy.shopSlots).map(it => ({ it, sold: false }));
   G.ownedItems = G.ownedItems || {};
-  renderShop();
+  renderHall();
 }
 
-function renderShop() {
-  const list = G.shopStock.map((s, i) => `
-    <div class="shop-item ${s.sold ? 'sold' : ''}">
-      <div class="si-info"><div class="si-name">${s.it.name}</div><div class="si-desc">${s.it.desc}</div></div>
-      <button class="btn small" data-buy="${i}">${s.sold ? '已售' : s.it.price + ' 金'}</button>
+function renderHall() {
+  const s = G.stats || {};
+  const ups = cfg.weaponUpgrades.map(u => {
+    const lv = weaponLevel(u.id), maxed = lv >= u.max, cost = maxed ? 0 : u.costs[lv];
+    const can = !maxed && G.gold >= cost;
+    return `<div class="wup">
+      <div class="info"><div class="n">${u.name}</div><div class="d">${u.desc}</div>
+      <div class="lv">Lv ${lv}/${u.max}${maxed ? ' · 已满' : ' · ' + cost + ' 金'}</div></div>
+      <button class="btn small ${maxed ? 'max' : (can ? 'primary' : '')}" data-wup="${u.id}" ${maxed ? 'disabled' : ''}>${maxed ? 'MAX' : '升级'}</button>
+    </div>`;
+  }).join('');
+  const items = G.shopStock.map((sh, i) => `
+    <div class="shop-item ${sh.sold ? 'sold' : ''}">
+      <div class="si-info"><div class="si-name">${sh.it.name}</div><div class="si-desc">${sh.it.desc}</div></div>
+      <button class="btn small" data-buy="${i}">${sh.sold ? '已售' : sh.it.price + ' 金'}</button>
     </div>`).join('');
-  showOverlay(`<div class="ov-title">商店</div><div class="ov-sub">金币 ${Math.round(G.gold)}</div>${list}
-    <div class="ov-row" style="margin-top:14px"><button class="btn primary" id="shop_continue">继续 →</button></div>`);
+  showOverlay(`<div class="ov-title">大厅 · 军械库</div>
+    <div class="ov-sub">${G.endless ? '无尽 · 第 ' + G.cycle + ' 轮 · ' : ''}金币 <b style="color:#ffd36b">${Math.round(G.gold)}</b> · 先升级武器，再出发</div>
+    <div class="weapon-strip">
+      <span>伤害 <b>${(s.dmg || 0).toFixed(1)}</b></span>
+      <span>射速 <b>${(s.fr || 0).toFixed(2)}</b></span>
+      <span>穿透 <b>${s.pierce || 0}</b></span>
+      <span>连发 <b>${s.burst || 0}</b></span>
+      <span>侧炮 <b>${s.side || 0}</b></span>
+      <span>护甲 <b>${Math.round(s.armor || 0)}</b></span>
+      <span>生命 <b>${Math.ceil(G.player.hp)}/${Math.ceil(s.hpMax || 0)}</b></span>
+    </div>
+    <div class="sec-title">武器升级（本局有效）</div>${ups}
+    <div class="sec-title">商店（本局有效）</div>${items}
+    <div class="ov-row" style="margin-top:14px"><button class="btn primary" id="hall_go">${hallNextLabel()}</button></div>
+    <div class="ov-note">武器与道具升级在本次冒险中持续生效；阵亡后清空，余烬 / 牙齿永久保留。</div>`);
+  document.querySelectorAll('#overlayBox [data-wup]').forEach(el => {
+    el.onclick = () => buyWeapon(el.dataset.wup);
+  });
   document.querySelectorAll('#overlayBox [data-buy]').forEach(el => {
     el.onclick = () => {
-      const i = +el.dataset.buy, s = G.shopStock[i];
-      if (s.sold) return;
-      if (G.gold < s.it.price) { addToast('金币不足', '#ff8f8f'); return; }
-      G.gold -= s.it.price; s.sold = true; G.ownedItems[s.it.id] = true;
-      G.mods.items.push({ fx: s.it.fx, name: s.it.name });
+      const i = +el.dataset.buy, sh = G.shopStock[i];
+      if (sh.sold) return;
+      if (G.gold < sh.it.price) { addToast('金币不足', '#ff8f8f'); return; }
+      G.gold -= sh.it.price; sh.sold = true; G.ownedItems[sh.it.id] = true;
+      G.mods.items.push({ fx: sh.it.fx, name: sh.it.name });
       recompute();
-      renderShop();
+      renderHall();
     };
   });
-  $('shop_continue').onclick = () => { hideOverlay(); nextZone(); };
+  $('hall_go').onclick = () => { hideOverlay(); nextZone(); };
+}
+
+function buyWeapon(id) {
+  const u = cfg.weaponUpgrades.find(x => x.id === id);
+  if (!u) return;
+  const lv = weaponLevel(id);
+  if (lv >= u.max) return;
+  const cost = u.costs[lv];
+  if (G.gold < cost) { addToast('金币不足', '#ff8f8f'); return; }
+  G.gold -= cost;
+  G.weaponLevels[id] = lv + 1;
+  G.mods.items.push({ fx: u.fx, name: u.name + ' Lv' + (lv + 1) });
+  recompute();
+  addToast('武器升级 · ' + u.name, '#ffd36b');
+  renderHall();
 }
 
 function nextZone() {
@@ -872,7 +961,7 @@ function showTitle() {
   const descent = upgUnlocked('descent');
   showOverlay(`
     <div class="ov-title">裂 廊 3D</div>
-    <div class="ov-sub">RIFT CORRIDOR · 白盒 v${cfg.meta.version}<br>每局 12–18 分钟 · 5 区域 · 无尽快感</div>
+    <div class="ov-sub">RIFT CORRIDOR · 白盒 v${cfg.meta.version}<br>每局 12–18 分钟 · 5 区域 · 每关打完回大厅升级武器</div>
     <div class="meta-top"><span>余烬 <b>${META.ember}</b></span><span>牙齿 <b>${META.teeth}/${cfg.metaProg.teethCap}</b>（+${META.teeth * cfg.metaProg.teethHp} 生命）</span><span>最远 <b>Z${META.bestZone || 1}</b></span></div>
     <div class="meta-list">${ups}</div>
     <div class="ov-row" style="margin-top:14px">
@@ -1120,7 +1209,7 @@ function updateGate(dt) {
   const g = G.activeGate;
   g.z += cfg.gate.speed * dt;
   g.group.position.z = g.z;
-  g.group.children.forEach(c => { if (c.material && c.material.map) c.quaternion.copy(camera.quaternion); });
+  g.group.children.forEach(c => { c.quaternion.copy(camera.quaternion); });
   if (g.z >= cfg.player.z - 1.5) {
     const side = G.player.x < 0 ? 0 : 1;
     const opt = g.panels[side].opt;
@@ -1133,8 +1222,9 @@ function updateGate(dt) {
 function renderScene(dt) {
   const px = G.player.x;
   camera.position.x += (px * 0.45 - camera.position.x) * Math.min(1, dt * 6);
-  camera.position.y = 7.6 + (G.shake > 0 ? rnd(-G.shake, G.shake) : 0);
-  camera.lookAt(px * 0.25, 1.6, -10);
+  camera.position.y = 6.6 + (G.shake > 0 ? rnd(-G.shake, G.shake) : 0);
+  camera.lookAt(px * 0.25, 2.2, -10);
+  if (G.stats) syncGun(G.stats);
   playerGroup.position.x = G.player.x;
   playerGroup.visible = G.state !== 'title';
   if (G.state === 'title') {
@@ -1222,7 +1312,7 @@ function showPause() {
   showOverlay(`<div class="ov-title">暂停</div>
     <div class="ov-sub">${G.endless ? '无尽 ' + G.cycle : cfg.zones[G.zone].name} · 击杀 ${G.kills} · 金币 ${Math.round(G.gold)}</div>
     <div class="ov-row"><button class="btn primary" id="pz_resume">继续</button></div>
-    <div class="ov-row"><button class="btn" id="pz_restart">重开一局</button><button class="btn" id="pz_hall">回大厅</button></div>
+    <div class="ov-row"><button class="btn" id="pz_restart">重开一局</button><button class="btn" id="pz_hall">放弃并回大厅</button></div>
     <div class="ov-row"><button class="btn small" id="pz_tuner">⚙ 调参</button></div>`);
   $('pz_resume').onclick = () => { hideOverlay(); };
   $('pz_restart').onclick = () => { hideOverlay(); startRun(G.mode); };
@@ -1355,6 +1445,9 @@ window.__TEST__ = {
   killAll: () => { G.enemies.slice().forEach(e => damageEnemy(e, 999999)); return G.kills; },
   hpMax: () => G.stats.hpMax,
   metaState: () => ({ ember: META.ember, teeth: META.teeth, levels: META.levels }),
+  weapon: () => JSON.parse(JSON.stringify(G.weaponLevels || {})),
+  buyWeapon: id => buyWeapon(id),
+  hall: () => showHall(),
   closeOverlay: () => hideOverlay()
 };
 

@@ -89,3 +89,39 @@ html,body{width:100%;height:100%;overflow:hidden;background:#04060b;color:#e8f2f
 .btns button{flex:1;background:#1c2d49;border:1px solid #35507a;color:#dce8ff;border-radius:6px;padding:7px 6px;font-size:13px}
 #tunerJSON{width:100%;height:100px;background:#0b1322;border:1px solid #2c4162;color:#9fd0ff;border-radius:6px;padding:6px;font-family:monospace;font-size:11px;resize:vertical}
 .hintline{color:#6f86a8;font-size:11px;line-height:1.6}
+
+/* ---------- 版式收紧：顶部 HUD 不挡视野 ---------- */
+.top{padding:6px 10px 0;background:linear-gradient(180deg,rgba(4,8,16,.72),rgba(4,8,16,0))}
+.zone{font-size:13px}
+.zone b{font-size:15px}
+.zone span{font-size:11px}
+.hpbar{height:14px;margin:4px 0 2px}
+.hpbar span{font-size:10px}
+.stats{gap:7px;font-size:11px}
+.stats b{font-size:12px}
+.prog{height:3px;margin-top:4px}
+.bossbar{margin-top:4px}
+.bossbar b{font-size:11px}
+.bossbar div{height:8px}
+
+/* ---------- 门前提示条：门一出现就能看清左右是什么 ---------- */
+#gateBanner{position:absolute;left:0;right:0;top:84px;display:flex;justify-content:center;gap:8px;padding:0 10px;pointer-events:none;z-index:6}
+#gateBanner .gp{flex:1;max-width:48%;background:rgba(8,16,30,.9);border:1px solid rgba(103,232,255,.55);border-radius:12px;padding:7px 10px;text-align:center;box-shadow:0 6px 20px rgba(0,0,0,.45)}
+#gateBanner .gp.right{border-color:rgba(255,159,208,.6)}
+#gateBanner .gp .dir{font-size:10px;color:#7f9ec4;letter-spacing:1px}
+#gateBanner .gp .gn{font-size:19px;font-weight:800;color:#eaf6ff;line-height:1.25;margin-top:1px}
+#gateBanner .gp .gd{font-size:11px;color:#9fb6d8;margin-top:2px;line-height:1.35}
+
+/* ---------- 大厅 · 军械库 ---------- */
+.sec-title{font-size:12px;color:#7f9ec4;letter-spacing:2px;margin:14px 0 4px;border-left:3px solid #2f7bff;padding-left:7px}
+.weapon-strip{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
+.weapon-strip span{background:rgba(103,232,255,.08);border:1px solid rgba(103,232,255,.25);border-radius:8px;padding:4px 8px;font-size:12px;color:#cfe6ff}
+.weapon-strip b{color:#67e8ff}
+.wup{display:flex;align-items:center;gap:8px;padding:8px 0;border-top:1px solid rgba(120,170,240,.14)}
+.wup .info{flex:1}
+.wup .n{font-size:14px;font-weight:600;color:#e8f2ff}
+.wup .d{font-size:12px;color:#8fa3c8;margin-top:1px}
+.wup .lv{font-size:11px;color:#67e8ff;margin-top:2px;letter-spacing:1px}
+.wup button{width:86px;font-size:12px;padding:8px 4px;flex:none}
+.wup button.max{opacity:.4}
+.upg button{width:82px;flex:none}
